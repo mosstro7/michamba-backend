@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Rol {
+  CLIENTE
+  ESPECIALISTA
+  ADMIN
+}
+
+enum EstadoPedido {
+  ABIERTO
+  EN_PROGRESO
+  FINALIZADO
+  CANCELADO
+}
+
+enum EstadoPropuesta {
+  PENDIENTE
+  ACEPTADA
+  RECHAZADA
+}
+
+enum EstadoReclamo {
+  ABIERTO
+  RESUELTO
+}
+
+model Usuario {
+  id           String   @id @default(cuid())
+  nombre       String
+  apellido     String
+  email        String   @unique
+  passwordHash String
+  telefono     String?
+  barrio       String?
+  rol          Rol      @default(CLIENTE)
+  verificado   Boolean  @default(false)
+  activo       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  perfil          PerfilEspecialista?
+  pedidosCliente  Pedido[]            @relation("PedidosCliente")
+  propuestas      Propuesta[]
+  mensajes        Mensaje[]
+  resenasEscritas Resena[]            @relation("AutorResena")
+  resenasRecibidas Resena[]           @relation("DestinatarioResena")
+  notificaciones  Notificacion[]
+  reclamosCliente Reclamo[]
+
+  @@map("usuarios")
+}
+
+model PerfilEspecialista {
+  id            String  @id @default(cuid())
+  usuarioId     String  @unique
+  descripcion   String?
+  experiencia   String?
+  precioBase    Float?
+  ratingPromedio Float   @default(0)
+  docVerificado Boolean @default(false)
+
+  usuario    Usuario                @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  categorias EspecialistaCategoria[]
+
+  @@map("perfiles_especialistas")
+}
+
+model Categoria {
+  id          String  @id @default(cuid())
+  nombre      String  @unique
+  descripcion String?
+  icono       String?
+
+  especialistas EspecialistaCategoria[]
+  pedidos       Pedido[]
+
+  @@map("categorias")
+}
+
+model EspecialistaCategoria {
+  especialistaId String
+  categoriaId    String
+
+  especialista PerfilEspecialista @relation(fields: [especialistaId], references: [id], onDelete: Cascade)
+  categoria    Categoria          @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+
+  @@id([especialistaId, categoriaId])
+  @@map("especialistas_categorias")
+}
+
+model Pedido {
+  id               String       @id @default(cuid())
+  clienteId        String
+  categoriaId      String
+  descripcion      String
+  costoAproximado  Float?
+  barrio           String
+  estado           EstadoPedido @default(ABIERTO)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  cliente    Usuario   @relation("PedidosCliente", fields: [clienteId], references: [id])
+  categoria  Categoria @relation(fields: [categoriaId], references: [id])
+  propuestas Propuesta[]
+  chat       Chat?
+  resenas    Resena[]
+  reclamos   Reclamo[]
+
+  @@map("pedidos")
+}
+
+model Propuesta {
+  id            String          @id @default(cuid())
+  pedidoId      String
+  especialistaId String
+  descripcion   String
+  precioOferta  Float
+  estado        EstadoPropuesta @default(PENDIENTE)
+  createdAt     DateTime        @default(now())
+
+  pedido       Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  especialista Usuario @relation(fields: [especialistaId], references: [id])
+
+  @@map("propuestas")
+}
+
+model Chat {
+  id        String   @id @default(cuid())
+  pedidoId  String   @unique
+  createdAt DateTime @default(now())
+
+  pedido   Pedido    @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  mensajes Mensaje[]
+
+  @@map("chats")
+}
+
+model Mensaje {
+  id          String   @id @default(cuid())
+  chatId      String
+  remitenteId String
+  contenido   String
+  leido       Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  chat      Chat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  remitente Usuario @relation(fields: [remitenteId], references: [id])
+
+  @@map("mensajes")
+}
+
+model Resena {
+  id             String   @id @default(cuid())
+  pedidoId       String
+  autorId        String
+  destinatarioId String
+  calificacion   Int
+  comentario     String?
+  createdAt      DateTime @default(now())
+
+  pedido       Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  autor        Usuario @relation("AutorResena", fields: [autorId], references: [id])
+  destinatario Usuario @relation("DestinatarioResena", fields: [destinatarioId], references: [id])
+
+  @@map("resenas")
+}
+
+model Notificacion {
+  id        String   @id @default(cuid())
+  usuarioId String
+  tipo      String
+  contenido String
+  leido     Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@map("notificaciones")
+}
+
+model Reclamo {
+  id          String        @id @default(cuid())
+  pedidoId    String
+  clienteId   String
+  descripcion String
+  estado      EstadoReclamo @default(ABIERTO)
+  createdAt   DateTime      @default(now())
+
+  pedido  Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  cliente Usuario @relation(fields: [clienteId], references: [id])
+
+  @@map("reclamos")
+}
