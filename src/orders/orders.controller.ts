@@ -1,0 +1,41 @@
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Rol } from '@prisma/client';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { CreateOrderDto } from './dto/create-order.dto';
+import { FilterOrdersDto } from './dto/filter-orders.dto';
+import { OrdersService } from './orders.service';
+
+@ApiTags('Orders')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('orders')
+export class OrdersController {
+  constructor(private readonly ordersService: OrdersService) {}
+
+  @Post()
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @ApiOperation({ summary: 'Crear pedido (solo CLIENTE)' })
+  create(
+    @Body() dto: CreateOrderDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.ordersService.create(dto, user.id);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Listar pedidos abiertos' })
+  findAll(@Query() filters: FilterOrdersDto) {
+    return this.ordersService.findAll(filters);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Ver detalle de un pedido' })
+  findOne(@Param('id') id: string) {
+    return this.ordersService.findOne(id);
+  }
+}

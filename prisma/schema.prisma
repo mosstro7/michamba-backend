@@ -99,6 +99,7 @@ model Pedido {
   id               String       @id @default(cuid())
   clienteId        String
   categoriaId      String
+  titulo           String
   descripcion      String
   costoAproximado  Float?
   barrio           String
