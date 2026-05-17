@@ -33,6 +33,12 @@ export class OrdersController {
     return this.ordersService.findAll(filters);
   }
 
+  @Get('mine')
+  @ApiOperation({ summary: 'Listar pedidos del cliente autenticado' })
+  findMine(@CurrentUser() user: { id: string }) {
+    return this.ordersService.findByCliente(user.id);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Ver detalle de un pedido' })
   findOne(@Param('id') id: string) {

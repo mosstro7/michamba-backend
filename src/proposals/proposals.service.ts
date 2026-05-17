@@ -1,0 +1,86 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { EstadoPedido, EstadoPropuesta } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { CreateProposalDto } from './dto/create-proposal.dto';
+
+@Injectable()
+export class ProposalsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(dto: CreateProposalDto, especialistaId: string) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id: dto.orderId },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.estado !== EstadoPedido.ABIERTO) {
+      throw new BadRequestException('Solo se pueden enviar propuestas a pedidos abiertos');
+    }
+
+    const duplicate = await this.prisma.propuesta.findFirst({
+      where: { pedidoId: dto.orderId, especialistaId },
+    });
+    if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
+
+    return this.prisma.propuesta.create({
+      data: {
+        pedidoId: dto.orderId,
+        especialistaId,
+        descripcion: dto.mensaje,
+        precioOferta: dto.precio,
+      },
+      select: {
+        id: true,
+        pedidoId: true,
+        descripcion: true,
+        precioOferta: true,
+        estado: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async accept(propuestaId: string, clienteId: string) {
+    const propuesta = await this.prisma.propuesta.findUnique({
+      where: { id: propuestaId },
+      include: { pedido: true },
+    });
+    if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
+    if (propuesta.pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('Solo el dueño del pedido puede aceptar propuestas');
+    }
+    if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
+      throw new BadRequestException('La propuesta ya fue procesada');
+    }
+    if (propuesta.pedido.estado !== EstadoPedido.ABIERTO) {
+      throw new BadRequestException('El pedido ya no está abierto');
+    }
+
+    const [propuestaAceptada] = await this.prisma.$transaction([
+      this.prisma.propuesta.update({
+        where: { id: propuestaId },
+        data: { estado: EstadoPropuesta.ACEPTADA },
+        select: { id: true, pedidoId: true, precioOferta: true, estado: true },
+      }),
+      this.prisma.pedido.update({
+        where: { id: propuesta.pedidoId },
+        data: { estado: EstadoPedido.EN_PROGRESO },
+      }),
+      this.prisma.propuesta.updateMany({
+        where: {
+          pedidoId: propuesta.pedidoId,
+          id: { not: propuestaId },
+          estado: EstadoPropuesta.PENDIENTE,
+        },
+        data: { estado: EstadoPropuesta.RECHAZADA },
+      }),
+    ]);
+
+    return propuestaAceptada;
+  }
+}

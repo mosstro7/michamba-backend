@@ -11,6 +11,7 @@ import { ProposalsModule } from './proposals/proposals.module';
 import { ChatModule } from './chat/chat.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
+import { CategoriesModule } from './categories/categories.module';
 import { FilesModule } from './files/files.module';
 
 @Module({
@@ -25,6 +26,7 @@ import { FilesModule } from './files/files.module';
     ChatModule,
     NotificationsModule,
     AdminModule,
+    CategoriesModule,
     FilesModule,
   ],
   controllers: [AppController],

@@ -47,13 +47,34 @@ export class OrdersService {
     });
   }
 
+  findByCliente(clienteId: string) {
+    return this.prisma.pedido.findMany({
+      where: { clienteId },
+      include: {
+        categoria: { select: { id: true, nombre: true } },
+        _count: { select: { propuestas: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   async findOne(id: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id },
       include: {
         categoria: { select: { id: true, nombre: true } },
         cliente: { select: { id: true, nombre: true } },
-        _count: { select: { propuestas: true } },
+        propuestas: {
+          select: {
+            id: true,
+            descripcion: true,
+            precioOferta: true,
+            estado: true,
+            createdAt: true,
+            especialista: { select: { id: true, nombre: true, apellido: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
       },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
