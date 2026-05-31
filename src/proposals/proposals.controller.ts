@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Rol } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -14,6 +14,14 @@ import { ProposalsService } from './proposals.service';
 @Controller('proposals')
 export class ProposalsController {
   constructor(private readonly proposalsService: ProposalsService) {}
+
+  @Get('mine')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ESPECIALISTA)
+  @ApiOperation({ summary: 'Ver propuestas aceptadas del especialista autenticado' })
+  findMine(@CurrentUser() user: { id: string }) {
+    return this.proposalsService.findMine(user.id);
+  }
 
   @Post()
   @UseGuards(RolesGuard)

@@ -45,6 +45,38 @@ export class ProposalsService {
     });
   }
 
+  async findMine(especialistaId: string) {
+    return this.prisma.propuesta.findMany({
+      where: {
+        especialistaId,
+        estado: EstadoPropuesta.ACEPTADA,
+      },
+      select: {
+        id: true,
+        descripcion: true,
+        precioOferta: true,
+        estado: true,
+        createdAt: true,
+        pedido: {
+          select: {
+            id: true,
+            titulo: true,
+            barrio: true,
+            descripcion: true,
+            estado: true,
+            categoria: {
+              select: { id: true, nombre: true },
+            },
+            cliente: {
+              select: { id: true, nombre: true, apellido: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   async accept(propuestaId: string, clienteId: string) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
