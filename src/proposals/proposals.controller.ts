@@ -6,6 +6,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CreateProposalDto } from './dto/create-proposal.dto';
+import { UpdateProposalDto } from './dto/update-proposal.dto';
 import { ProposalsService } from './proposals.service';
 
 @ApiTags('Proposals')
@@ -54,5 +55,17 @@ export class ProposalsController {
     @CurrentUser() user: { id: string },
   ) {
     return this.proposalsService.accept(id, user.id);
+  }
+
+  @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ESPECIALISTA)
+  @ApiOperation({ summary: 'Editar propuesta pendiente (solo el ESPECIALISTA autor)' })
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateProposalDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.proposalsService.update(id, user.id, dto);
   }
 }

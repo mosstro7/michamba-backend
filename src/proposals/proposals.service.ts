@@ -8,6 +8,7 @@ import {
 import { EstadoPedido, EstadoPropuesta } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
+import { UpdateProposalDto } from './dto/update-proposal.dto';
 
 @Injectable()
 export class ProposalsService {
@@ -108,6 +109,54 @@ export class ProposalsService {
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async update(propuestaId: string, especialistaId: string, dto: UpdateProposalDto) {
+    const propuesta = await this.prisma.propuesta.findUnique({
+      where: { id: propuestaId },
+      include: { pedido: { select: { clienteId: true, titulo: true } } },
+    });
+    if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
+    if (propuesta.especialistaId !== especialistaId) {
+      throw new ForbiddenException('No sos el autor de esta propuesta');
+    }
+    if (propuesta.estado === EstadoPropuesta.ACEPTADA) {
+      throw new ForbiddenException('No se puede editar una propuesta ya aceptada');
+    }
+
+    const updateData: {
+      version: { increment: number };
+      precioOferta?: number;
+      descripcion?: string;
+    } = { version: { increment: 1 } };
+    if (dto.precio !== undefined) updateData.precioOferta = dto.precio;
+    if (dto.mensaje !== undefined) updateData.descripcion = dto.mensaje;
+
+    const newVersion = propuesta.version + 1;
+
+    const [propuestaActualizada] = await this.prisma.$transaction([
+      this.prisma.propuesta.update({
+        where: { id: propuestaId },
+        data: updateData,
+        select: {
+          id: true,
+          pedidoId: true,
+          descripcion: true,
+          precioOferta: true,
+          estado: true,
+          version: true,
+        },
+      }),
+      this.prisma.notificacion.create({
+        data: {
+          usuarioId: propuesta.pedido.clienteId,
+          tipo: 'PROPUESTA_ACTUALIZADA',
+          contenido: `El especialista actualizó su propuesta a v${newVersion} para tu pedido: ${propuesta.pedido.titulo}`,
+        },
+      }),
+    ]);
+
+    return propuestaActualizada;
   }
 
   async accept(propuestaId: string, clienteId: string) {
