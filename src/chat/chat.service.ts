@@ -119,6 +119,25 @@ export class ChatService {
     });
   }
 
+  async getChatByOrderId(orderId: string, userId: string) {
+    const chat = await this.prisma.chat.findUnique({
+      where: { pedidoId: orderId },
+      include: {
+        pedido: {
+          include: {
+            propuestas: {
+              where: { estado: EstadoPropuesta.ACEPTADA },
+              select: { especialistaId: true },
+            },
+          },
+        },
+      },
+    });
+    if (!chat) throw new NotFoundException('Chat no encontrado');
+    this.assertAccess(chat, userId);
+    return { id: chat.id, pedidoId: chat.pedidoId };
+  }
+
   async getUserChats(userId: string) {
     return this.prisma.chat.findMany({
       where: {

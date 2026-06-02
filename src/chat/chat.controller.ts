@@ -17,6 +17,15 @@ export class ChatController {
     return this.chatService.getUserChats(user.id);
   }
 
+  @Get('order/:orderId')
+  @ApiOperation({ summary: 'Obtener chat asociado a un pedido' })
+  findByOrder(
+    @Param('orderId') orderId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.chatService.getChatByOrderId(orderId, user.id);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Obtener chat con mensajes' })
   findOne(
