@@ -10,6 +10,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 
+const VERSION_HISTORY_SELECT = {
+  orderBy: { version: 'desc' as const },
+  select: { version: true, precio: true, mensaje: true, creadoEn: true },
+};
+
 @Injectable()
 export class ProposalsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -34,6 +39,9 @@ export class ProposalsService {
         especialistaId,
         descripcion: dto.mensaje,
         precioOferta: dto.precio,
+        versionHistory: {
+          create: { version: 1, precio: dto.precio, mensaje: dto.mensaje },
+        },
       },
       select: {
         id: true,
@@ -41,7 +49,9 @@ export class ProposalsService {
         descripcion: true,
         precioOferta: true,
         estado: true,
+        version: true,
         createdAt: true,
+        versionHistory: VERSION_HISTORY_SELECT,
       },
     });
   }
@@ -65,6 +75,7 @@ export class ProposalsService {
         descripcion: true,
         precioOferta: true,
         estado: true,
+        version: true,
         createdAt: true,
         especialista: {
           select: {
@@ -74,6 +85,7 @@ export class ProposalsService {
             perfil: { select: { ratingPromedio: true, descripcion: true } },
           },
         },
+        versionHistory: VERSION_HISTORY_SELECT,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -81,16 +93,15 @@ export class ProposalsService {
 
   async findMine(especialistaId: string) {
     return this.prisma.propuesta.findMany({
-      where: {
-        especialistaId,
-        estado: EstadoPropuesta.ACEPTADA,
-      },
+      where: { especialistaId, estado: EstadoPropuesta.ACEPTADA },
       select: {
         id: true,
         descripcion: true,
         precioOferta: true,
         estado: true,
+        version: true,
         createdAt: true,
+        versionHistory: VERSION_HISTORY_SELECT,
         pedido: {
           select: {
             id: true,
@@ -98,12 +109,8 @@ export class ProposalsService {
             barrio: true,
             descripcion: true,
             estado: true,
-            categoria: {
-              select: { id: true, nombre: true },
-            },
-            cliente: {
-              select: { id: true, nombre: true, apellido: true },
-            },
+            categoria: { select: { id: true, nombre: true } },
+            cliente: { select: { id: true, nombre: true, apellido: true } },
           },
         },
       },
@@ -124,6 +131,10 @@ export class ProposalsService {
       throw new ForbiddenException('No se puede editar una propuesta ya aceptada');
     }
 
+    const newVersion = propuesta.version + 1;
+    const versionPrecio = dto.precio ?? propuesta.precioOferta;
+    const versionMensaje = dto.mensaje ?? propuesta.descripcion;
+
     const updateData: {
       version: { increment: number };
       precioOferta?: number;
@@ -132,20 +143,13 @@ export class ProposalsService {
     if (dto.precio !== undefined) updateData.precioOferta = dto.precio;
     if (dto.mensaje !== undefined) updateData.descripcion = dto.mensaje;
 
-    const newVersion = propuesta.version + 1;
-
-    const [propuestaActualizada] = await this.prisma.$transaction([
+    await this.prisma.$transaction([
       this.prisma.propuesta.update({
         where: { id: propuestaId },
         data: updateData,
-        select: {
-          id: true,
-          pedidoId: true,
-          descripcion: true,
-          precioOferta: true,
-          estado: true,
-          version: true,
-        },
+      }),
+      this.prisma.propuestaVersion.create({
+        data: { propuestaId, version: newVersion, precio: versionPrecio, mensaje: versionMensaje },
       }),
       this.prisma.notificacion.create({
         data: {
@@ -156,7 +160,18 @@ export class ProposalsService {
       }),
     ]);
 
-    return propuestaActualizada;
+    return this.prisma.propuesta.findUnique({
+      where: { id: propuestaId },
+      select: {
+        id: true,
+        pedidoId: true,
+        descripcion: true,
+        precioOferta: true,
+        estado: true,
+        version: true,
+        versionHistory: VERSION_HISTORY_SELECT,
+      },
+    });
   }
 
   async accept(propuestaId: string, clienteId: string) {
@@ -175,11 +190,10 @@ export class ProposalsService {
       throw new BadRequestException('El pedido ya no está abierto');
     }
 
-    const [propuestaAceptada] = await this.prisma.$transaction([
+    const txResults = await this.prisma.$transaction([
       this.prisma.propuesta.update({
         where: { id: propuestaId },
         data: { estado: EstadoPropuesta.ACEPTADA },
-        select: { id: true, pedidoId: true, precioOferta: true, estado: true },
       }),
       this.prisma.pedido.update({
         where: { id: propuesta.pedidoId },
@@ -198,6 +212,20 @@ export class ProposalsService {
       }),
     ]);
 
-    return propuestaAceptada;
+    const chat = txResults[3] as { id: string };
+
+    const propuestaAceptada = await this.prisma.propuesta.findUnique({
+      where: { id: propuestaId },
+      select: {
+        id: true,
+        pedidoId: true,
+        precioOferta: true,
+        estado: true,
+        version: true,
+        versionHistory: VERSION_HISTORY_SELECT,
+      },
+    });
+
+    return { ...propuestaAceptada, chatId: chat.id };
   }
 }

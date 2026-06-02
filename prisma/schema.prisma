@@ -118,19 +118,33 @@ model Pedido {
 }
 
 model Propuesta {
-  id            String          @id @default(cuid())
-  pedidoId      String
+  id             String          @id @default(cuid())
+  pedidoId       String
   especialistaId String
-  descripcion   String
-  precioOferta  Float
-  estado        EstadoPropuesta @default(PENDIENTE)
-  version       Int             @default(1)
-  createdAt     DateTime        @default(now())
+  descripcion    String
+  precioOferta   Float
+  estado         EstadoPropuesta @default(PENDIENTE)
+  version        Int             @default(1)
+  createdAt      DateTime        @default(now())
 
-  pedido       Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  especialista Usuario @relation(fields: [especialistaId], references: [id])
+  pedido         Pedido              @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  especialista   Usuario             @relation(fields: [especialistaId], references: [id])
+  versionHistory PropuestaVersion[]
 
   @@map("propuestas")
+}
+
+model PropuestaVersion {
+  id          String   @id @default(cuid())
+  propuestaId String
+  version     Int
+  precio      Float
+  mensaje     String
+  creadoEn    DateTime @default(now())
+
+  propuesta Propuesta @relation(fields: [propuestaId], references: [id], onDelete: Cascade)
+
+  @@map("propuestas_versiones")
 }
 
 model Chat {
