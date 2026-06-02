@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPedido, EstadoPropuesta } from '@prisma/client';
+import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
@@ -56,15 +56,31 @@ export class ProposalsService {
     });
   }
 
-  async findByOrder(orderId: string, clienteId: string) {
+  async findByOrder(orderId: string, userId: string, rol: Rol) {
     if (!orderId) throw new BadRequestException('orderId es requerido');
+
+    if (rol === Rol.ESPECIALISTA) {
+      return this.prisma.propuesta.findMany({
+        where: { pedidoId: orderId, especialistaId: userId },
+        select: {
+          id: true,
+          descripcion: true,
+          precioOferta: true,
+          estado: true,
+          version: true,
+          createdAt: true,
+          versionHistory: VERSION_HISTORY_SELECT,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
 
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: orderId },
       select: { clienteId: true },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
-    if (pedido.clienteId !== clienteId) {
+    if (pedido.clienteId !== userId) {
       throw new ForbiddenException('Solo el dueño del pedido puede ver sus propuestas');
     }
 

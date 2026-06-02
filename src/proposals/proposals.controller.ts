@@ -25,14 +25,12 @@ export class ProposalsController {
   }
 
   @Get()
-  @UseGuards(RolesGuard)
-  @Roles(Rol.CLIENTE)
-  @ApiOperation({ summary: 'Ver propuestas de un pedido (solo el CLIENTE dueño del pedido)' })
+  @ApiOperation({ summary: 'Ver propuestas de un pedido (CLIENTE: todas; ESPECIALISTA: solo la propia)' })
   findByOrder(
     @Query('orderId') orderId: string,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; rol: Rol },
   ) {
-    return this.proposalsService.findByOrder(orderId, user.id);
+    return this.proposalsService.findByOrder(orderId, user.id, user.rol);
   }
 
   @Post()
