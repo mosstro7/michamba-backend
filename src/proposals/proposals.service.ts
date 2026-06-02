@@ -45,6 +45,39 @@ export class ProposalsService {
     });
   }
 
+  async findByOrder(orderId: string, clienteId: string) {
+    if (!orderId) throw new BadRequestException('orderId es requerido');
+
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id: orderId },
+      select: { clienteId: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('Solo el dueño del pedido puede ver sus propuestas');
+    }
+
+    return this.prisma.propuesta.findMany({
+      where: { pedidoId: orderId },
+      select: {
+        id: true,
+        descripcion: true,
+        precioOferta: true,
+        estado: true,
+        createdAt: true,
+        especialista: {
+          select: {
+            id: true,
+            nombre: true,
+            apellido: true,
+            perfil: { select: { ratingPromedio: true, descripcion: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   async findMine(especialistaId: string) {
     return this.prisma.propuesta.findMany({
       where: {
@@ -110,6 +143,9 @@ export class ProposalsService {
           estado: EstadoPropuesta.PENDIENTE,
         },
         data: { estado: EstadoPropuesta.RECHAZADA },
+      }),
+      this.prisma.chat.create({
+        data: { pedidoId: propuesta.pedidoId },
       }),
     ]);
 
