@@ -109,7 +109,7 @@ export class ProposalsService {
 
   async findMine(especialistaId: string) {
     return this.prisma.propuesta.findMany({
-      where: { especialistaId, estado: EstadoPropuesta.ACEPTADA },
+      where: { especialistaId },
       select: {
         id: true,
         descripcion: true,
