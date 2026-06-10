@@ -53,6 +53,8 @@ model Usuario {
   resenasRecibidas Resena[]           @relation("DestinatarioResena")
   notificaciones  Notificacion[]
   reclamosCliente Reclamo[]
+  chatsComoCliente      Chat[] @relation("ChatsCliente")
+  chatsComoEspecialista Chat[] @relation("ChatsEspecialista")
 
   @@map("usuarios")
 }
@@ -110,7 +112,7 @@ model Pedido {
   cliente    Usuario   @relation("PedidosCliente", fields: [clienteId], references: [id])
   categoria  Categoria @relation(fields: [categoriaId], references: [id])
   propuestas Propuesta[]
-  chat       Chat?
+  chats      Chat[]
   resenas    Resena[]
   reclamos   Reclamo[]
 
@@ -148,13 +150,18 @@ model PropuestaVersion {
 }
 
 model Chat {
-  id        String   @id @default(cuid())
-  pedidoId  String   @unique
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  pedidoId       String
+  clienteId      String
+  especialistaId String
+  createdAt      DateTime @default(now())
 
-  pedido   Pedido    @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  mensajes Mensaje[]
+  pedido       Pedido    @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  cliente      Usuario   @relation("ChatsCliente", fields: [clienteId], references: [id])
+  especialista Usuario   @relation("ChatsEspecialista", fields: [especialistaId], references: [id])
+  mensajes     Mensaje[]
 
+  @@unique([pedidoId, especialistaId])
   @@map("chats")
 }
 

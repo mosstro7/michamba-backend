@@ -206,7 +206,7 @@ export class ProposalsService {
       throw new BadRequestException('El pedido ya no está abierto');
     }
 
-    const txResults = await this.prisma.$transaction([
+    await this.prisma.$transaction([
       this.prisma.propuesta.update({
         where: { id: propuestaId },
         data: { estado: EstadoPropuesta.ACEPTADA },
@@ -223,14 +223,9 @@ export class ProposalsService {
         },
         data: { estado: EstadoPropuesta.RECHAZADA },
       }),
-      this.prisma.chat.create({
-        data: { pedidoId: propuesta.pedidoId },
-      }),
     ]);
 
-    const chat = txResults[3] as { id: string };
-
-    const propuestaAceptada = await this.prisma.propuesta.findUnique({
+    return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
       select: {
         id: true,
@@ -241,7 +236,5 @@ export class ProposalsService {
         versionHistory: VERSION_HISTORY_SELECT,
       },
     });
-
-    return { ...propuestaAceptada, chatId: chat.id };
   }
 }

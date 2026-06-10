@@ -3,46 +3,63 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPropuesta } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateChatDto } from './dto/create-chat.dto';
 
 @Injectable()
 export class ChatService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createChat(orderId: string) {
+  async createChat(dto: CreateChatDto, clienteId: string) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id: dto.pedidoId },
+      select: { clienteId: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('Solo el dueño del pedido puede iniciar un chat');
+    }
+
+    const propuesta = await this.prisma.propuesta.findFirst({
+      where: { pedidoId: dto.pedidoId, especialistaId: dto.especialistaId },
+    });
+    if (!propuesta) {
+      throw new NotFoundException('El especialista no tiene una propuesta para este pedido');
+    }
+
+    const existing = await this.prisma.chat.findUnique({
+      where: {
+        pedidoId_especialistaId: {
+          pedidoId: dto.pedidoId,
+          especialistaId: dto.especialistaId,
+        },
+      },
+    });
+    if (existing) return existing;
+
     return this.prisma.chat.create({
-      data: { pedidoId: orderId },
+      data: {
+        pedidoId: dto.pedidoId,
+        clienteId,
+        especialistaId: dto.especialistaId,
+      },
     });
   }
 
   private async findChatWithParticipants(chatId: string) {
     const chat = await this.prisma.chat.findUnique({
       where: { id: chatId },
-      include: {
-        pedido: {
-          include: {
-            propuestas: {
-              where: { estado: EstadoPropuesta.ACEPTADA },
-              select: { especialistaId: true },
-            },
-          },
-        },
-      },
+      select: { id: true, pedidoId: true, clienteId: true, especialistaId: true },
     });
     if (!chat) throw new NotFoundException('Chat no encontrado');
     return chat;
   }
 
   private assertAccess(
-    chat: Awaited<ReturnType<typeof this.findChatWithParticipants>>,
+    chat: { clienteId: string; especialistaId: string },
     userId: string,
   ) {
-    const isCliente = chat.pedido.clienteId === userId;
-    const isEspecialista = chat.pedido.propuestas.some(
-      (p) => p.especialistaId === userId,
-    );
-    if (!isCliente && !isEspecialista) {
+    if (chat.clienteId !== userId && chat.especialistaId !== userId) {
       throw new ForbiddenException('No tenés acceso a este chat');
     }
   }
@@ -74,6 +91,7 @@ export class ChatService {
             cliente: { select: { id: true, nombre: true, apellido: true } },
           },
         },
+        especialista: { select: { id: true, nombre: true, apellido: true } },
         mensajes: {
           orderBy: { createdAt: 'asc' },
           select: {
@@ -119,41 +137,74 @@ export class ChatService {
     });
   }
 
-  async getChatByOrderId(orderId: string, userId: string) {
-    const chat = await this.prisma.chat.findUnique({
-      where: { pedidoId: orderId },
-      include: {
-        pedido: {
-          include: {
-            propuestas: {
-              where: { estado: EstadoPropuesta.ACEPTADA },
-              select: { especialistaId: true },
-            },
-          },
-        },
+  async getChatsByOrder(orderId: string, userId: string) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id: orderId },
+      select: {
+        clienteId: true,
+        propuestas: { select: { especialistaId: true } },
       },
     });
-    if (!chat) throw new NotFoundException('Chat no encontrado');
-    this.assertAccess(chat, userId);
-    return { id: chat.id, pedidoId: chat.pedidoId };
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+
+    const isCliente = pedido.clienteId === userId;
+    const isEspecialista = pedido.propuestas.some((p) => p.especialistaId === userId);
+    if (!isCliente && !isEspecialista) {
+      throw new ForbiddenException('No sos participante de este pedido');
+    }
+
+    const chats = await this.prisma.chat.findMany({
+      where: {
+        pedidoId: orderId,
+        ...(isEspecialista && !isCliente ? { especialistaId: userId } : {}),
+      },
+      select: {
+        id: true,
+        pedidoId: true,
+        especialistaId: true,
+        clienteId: true,
+        createdAt: true,
+        especialista: {
+          select: {
+            id: true,
+            nombre: true,
+            apellido: true,
+          },
+        },
+        mensajes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { contenido: true, createdAt: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const unreadCounts = await this.prisma.mensaje.groupBy({
+      by: ['chatId'],
+      where: {
+        chatId: { in: chats.map((c) => c.id) },
+        leido: false,
+        remitenteId: { not: userId },
+      },
+      _count: { _all: true },
+    });
+    const unreadByChat = new Map(unreadCounts.map((u) => [u.chatId, u._count._all]));
+
+    return chats.map((chat) => ({
+      id: chat.id,
+      pedidoId: chat.pedidoId,
+      especialista: chat.especialista,
+      ultimoMensaje: chat.mensajes[0] ?? null,
+      mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
+      createdAt: chat.createdAt,
+    }));
   }
 
   async getUserChats(userId: string) {
     return this.prisma.chat.findMany({
       where: {
-        pedido: {
-          OR: [
-            { clienteId: userId },
-            {
-              propuestas: {
-                some: {
-                  especialistaId: userId,
-                  estado: EstadoPropuesta.ACEPTADA,
-                },
-              },
-            },
-          ],
-        },
+        OR: [{ clienteId: userId }, { especialistaId: userId }],
       },
       select: {
         id: true,
@@ -166,6 +217,7 @@ export class ChatService {
             cliente: { select: { id: true, nombre: true, apellido: true } },
           },
         },
+        especialista: { select: { id: true, nombre: true, apellido: true } },
         mensajes: {
           orderBy: { createdAt: 'desc' },
           take: 1,
