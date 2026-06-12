@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
+import { EstadoPedido, EstadoPropuesta, Propuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
@@ -134,13 +134,18 @@ export class ProposalsService {
     });
   }
 
-  async update(propuestaId: string, especialistaId: string, dto: UpdateProposalDto) {
+  async update(propuestaId: string, userId: string, rol: Rol, dto: UpdateProposalDto) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
       include: { pedido: { select: { clienteId: true, titulo: true } } },
     });
     if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
-    if (propuesta.especialistaId !== especialistaId) {
+
+    if (dto.estado) {
+      return this.updateEstado(propuesta, userId, rol, dto.estado);
+    }
+
+    if (propuesta.especialistaId !== userId) {
       throw new ForbiddenException('No sos el autor de esta propuesta');
     }
     if (propuesta.estado === EstadoPropuesta.ACEPTADA) {
@@ -178,6 +183,41 @@ export class ProposalsService {
 
     return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
+      select: {
+        id: true,
+        pedidoId: true,
+        descripcion: true,
+        precioOferta: true,
+        estado: true,
+        version: true,
+        versionHistory: VERSION_HISTORY_SELECT,
+      },
+    });
+  }
+
+  private async updateEstado(
+    propuesta: Propuesta & { pedido: { clienteId: string; titulo: string } },
+    userId: string,
+    rol: Rol,
+    estado: EstadoPropuesta,
+  ) {
+    if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
+      throw new BadRequestException('La propuesta ya fue procesada');
+    }
+
+    if (estado === EstadoPropuesta.RECHAZADA) {
+      if (rol !== Rol.CLIENTE || propuesta.pedido.clienteId !== userId) {
+        throw new ForbiddenException('Solo el dueño del pedido puede rechazar esta propuesta');
+      }
+    } else {
+      if (rol !== Rol.ESPECIALISTA || propuesta.especialistaId !== userId) {
+        throw new ForbiddenException('Solo el especialista autor puede retirar esta propuesta');
+      }
+    }
+
+    return this.prisma.propuesta.update({
+      where: { id: propuesta.id },
+      data: { estado },
       select: {
         id: true,
         pedidoId: true,

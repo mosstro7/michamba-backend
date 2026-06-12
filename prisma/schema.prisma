@@ -24,6 +24,7 @@ enum EstadoPropuesta {
   PENDIENTE
   ACEPTADA
   RECHAZADA
+  RETIRADA
 }
 
 enum EstadoReclamo {
@@ -55,6 +56,7 @@ model Usuario {
   reclamosCliente Reclamo[]
   chatsComoCliente      Chat[] @relation("ChatsCliente")
   chatsComoEspecialista Chat[] @relation("ChatsEspecialista")
+  reportes        Reporte[]
 
   @@map("usuarios")
 }
@@ -160,6 +162,7 @@ model Chat {
   cliente      Usuario   @relation("ChatsCliente", fields: [clienteId], references: [id])
   especialista Usuario   @relation("ChatsEspecialista", fields: [especialistaId], references: [id])
   mensajes     Mensaje[]
+  reportes     Reporte[]
 
   @@unique([pedidoId, especialistaId])
   @@map("chats")
@@ -206,6 +209,20 @@ model Notificacion {
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 
   @@map("notificaciones")
+}
+
+model Reporte {
+  id        String   @id @default(cuid())
+  chatId    String
+  usuarioId String
+  motivo    String
+  creadoEn  DateTime @default(now())
+  revisado  Boolean  @default(false)
+
+  chat    Chat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@map("reportes")
 }
 
 model Reclamo {

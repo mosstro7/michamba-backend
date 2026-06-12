@@ -57,13 +57,16 @@ export class ProposalsController {
 
   @Patch(':id')
   @UseGuards(RolesGuard)
-  @Roles(Rol.ESPECIALISTA)
-  @ApiOperation({ summary: 'Editar propuesta pendiente (solo el ESPECIALISTA autor)' })
+  @Roles(Rol.ESPECIALISTA, Rol.CLIENTE)
+  @ApiOperation({
+    summary:
+      'Editar propuesta pendiente (ESPECIALISTA autor), o cambiar su estado: RECHAZADA (CLIENTE dueño del pedido) / RETIRADA (ESPECIALISTA autor)',
+  })
   update(
     @Param('id') id: string,
     @Body() dto: UpdateProposalDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; rol: Rol },
   ) {
-    return this.proposalsService.update(id, user.id, dto);
+    return this.proposalsService.update(id, user.id, user.rol, dto);
   }
 }

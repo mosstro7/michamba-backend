@@ -13,6 +13,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { CategoriesModule } from './categories/categories.module';
 import { FilesModule } from './files/files.module';
+import { ReportsModule } from './reports/reports.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { FilesModule } from './files/files.module';
     AdminModule,
     CategoriesModule,
     FilesModule,
+    ReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { EstadoPropuesta } from '@prisma/client';
+import { IsIn, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class UpdateProposalDto {
   @ApiPropertyOptional()
@@ -12,4 +13,9 @@ export class UpdateProposalDto {
   @IsOptional()
   @IsString()
   mensaje?: string;
+
+  @ApiPropertyOptional({ enum: [EstadoPropuesta.RECHAZADA, EstadoPropuesta.RETIRADA] })
+  @IsOptional()
+  @IsIn([EstadoPropuesta.RECHAZADA, EstadoPropuesta.RETIRADA])
+  estado?: EstadoPropuesta;
 }
