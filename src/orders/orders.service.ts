@@ -67,6 +67,7 @@ export class OrdersService {
         propuestas: {
           select: {
             id: true,
+            especialistaId: true,
             descripcion: true,
             precioOferta: true,
             estado: true,

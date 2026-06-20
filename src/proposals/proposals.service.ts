@@ -148,8 +148,8 @@ export class ProposalsService {
     if (propuesta.especialistaId !== userId) {
       throw new ForbiddenException('No sos el autor de esta propuesta');
     }
-    if (propuesta.estado === EstadoPropuesta.ACEPTADA) {
-      throw new ForbiddenException('No se puede editar una propuesta ya aceptada');
+    if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
+      throw new ForbiddenException('Solo se pueden editar propuestas en estado PENDIENTE');
     }
 
     const newVersion = propuesta.version + 1;
