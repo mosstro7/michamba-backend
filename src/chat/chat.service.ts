@@ -78,32 +78,40 @@ export class ChatService {
     const chat = await this.findChatWithParticipants(chatId);
     this.assertAccess(chat, userId);
 
-    return this.prisma.chat.findUnique({
-      where: { id: chatId },
-      select: {
-        id: true,
-        createdAt: true,
-        pedido: {
-          select: {
-            id: true,
-            titulo: true,
-            estado: true,
-            cliente: { select: { id: true, nombre: true, apellido: true } },
+    const [chatData, propuesta] = await Promise.all([
+      this.prisma.chat.findUnique({
+        where: { id: chatId },
+        select: {
+          id: true,
+          createdAt: true,
+          pedido: {
+            select: {
+              id: true,
+              titulo: true,
+              estado: true,
+              cliente: { select: { id: true, nombre: true, apellido: true } },
+            },
+          },
+          especialista: { select: { id: true, nombre: true, apellido: true } },
+          mensajes: {
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              contenido: true,
+              leido: true,
+              createdAt: true,
+              remitente: { select: { id: true, nombre: true, apellido: true } },
+            },
           },
         },
-        especialista: { select: { id: true, nombre: true, apellido: true } },
-        mensajes: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            id: true,
-            contenido: true,
-            leido: true,
-            createdAt: true,
-            remitente: { select: { id: true, nombre: true, apellido: true } },
-          },
-        },
-      },
-    });
+      }),
+      this.prisma.propuesta.findFirst({
+        where: { pedidoId: chat.pedidoId, especialistaId: chat.especialistaId },
+        select: { id: true, estado: true, precioOferta: true, descripcion: true },
+      }),
+    ]);
+
+    return { ...chatData, propuesta };
   }
 
   async getMessages(chatId: string, userId: string) {
