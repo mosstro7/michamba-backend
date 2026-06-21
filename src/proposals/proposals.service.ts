@@ -148,8 +148,8 @@ export class ProposalsService {
     if (propuesta.especialistaId !== userId) {
       throw new ForbiddenException('No sos el autor de esta propuesta');
     }
-    if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
-      throw new ForbiddenException('Solo se pueden editar propuestas en estado PENDIENTE');
+    if (propuesta.estado === EstadoPropuesta.RECHAZADA) {
+      throw new ForbiddenException('No se puede editar una propuesta rechazada');
     }
 
     const newVersion = propuesta.version + 1;
@@ -160,9 +160,11 @@ export class ProposalsService {
       version: { increment: number };
       precioOferta?: number;
       descripcion?: string;
+      estado?: EstadoPropuesta;
     } = { version: { increment: 1 } };
     if (dto.precio !== undefined) updateData.precioOferta = dto.precio;
     if (dto.mensaje !== undefined) updateData.descripcion = dto.mensaje;
+    if (propuesta.estado === EstadoPropuesta.RETIRADA) updateData.estado = EstadoPropuesta.PENDIENTE;
 
     await this.prisma.$transaction([
       this.prisma.propuesta.update({
