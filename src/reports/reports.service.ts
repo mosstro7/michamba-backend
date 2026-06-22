@@ -14,7 +14,9 @@ export class ReportsService {
         id: true,
         clienteId: true,
         especialistaId: true,
-        pedido: { select: { titulo: true } },
+        pedido: { select: { id: true, titulo: true } },
+        cliente: { select: { nombre: true, apellido: true, email: true } },
+        especialista: { select: { nombre: true, apellido: true, email: true } },
       },
     });
     if (!chat) throw new NotFoundException('Chat no encontrado');
@@ -26,6 +28,21 @@ export class ReportsService {
       data: { chatId: dto.chatId, usuarioId: userId, motivo: dto.motivo },
     });
 
+    const isCliente = userId === chat.clienteId;
+    const reportante = isCliente ? chat.cliente : chat.especialista;
+    const reportanteRol = isCliente ? 'CLIENTE' : 'ESPECIALISTA';
+    const reportado = isCliente ? chat.especialista : chat.cliente;
+    const reportadoRol = isCliente ? 'ESPECIALISTA' : 'CLIENTE';
+
+    const contenido = [
+      `[REPORTE] Conversación reportada en el pedido "${chat.pedido.titulo}"`,
+      `Pedido ID: ${chat.pedido.id} | Chat ID: ${chat.id} | Reporte ID: ${reporte.id}`,
+      `Reportado por: ${reportante.nombre} ${reportante.apellido} (${reportante.email}) [${reportanteRol}]`,
+      `Usuario reportado: ${reportado.nombre} ${reportado.apellido} (${reportado.email}) [${reportadoRol}]`,
+      `Motivo: "${dto.motivo}"`,
+      `Fecha: ${reporte.creadoEn.toISOString()}`,
+    ].join('\n');
+
     const admins = await this.prisma.usuario.findMany({
       where: { rol: Rol.ADMIN },
       select: { id: true },
@@ -35,7 +52,7 @@ export class ReportsService {
         data: admins.map((admin) => ({
           usuarioId: admin.id,
           tipo: 'CHAT_REPORTADO',
-          contenido: `Nueva conversación reportada en el pedido: ${chat.pedido.titulo}`,
+          contenido,
           leido: false,
         })),
       });
@@ -51,13 +68,13 @@ export class ReportsService {
         motivo: true,
         revisado: true,
         creadoEn: true,
-        usuario: { select: { id: true, nombre: true, apellido: true, email: true } },
+        usuario: { select: { id: true, nombre: true, apellido: true, email: true, rol: true } },
         chat: {
           select: {
             id: true,
             pedido: { select: { id: true, titulo: true } },
-            cliente: { select: { id: true, nombre: true, apellido: true } },
-            especialista: { select: { id: true, nombre: true, apellido: true } },
+            cliente: { select: { id: true, nombre: true, apellido: true, email: true } },
+            especialista: { select: { id: true, nombre: true, apellido: true, email: true } },
           },
         },
       },
