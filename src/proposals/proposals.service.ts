@@ -248,6 +248,15 @@ export class ProposalsService {
       throw new BadRequestException('El pedido ya no está abierto');
     }
 
+    const propuestasARechazar = await this.prisma.propuesta.findMany({
+      where: {
+        pedidoId: propuesta.pedidoId,
+        id: { not: propuestaId },
+        estado: EstadoPropuesta.PENDIENTE,
+      },
+      select: { especialistaId: true },
+    });
+
     await this.prisma.$transaction([
       this.prisma.propuesta.update({
         where: { id: propuestaId },
@@ -266,6 +275,17 @@ export class ProposalsService {
         data: { estado: EstadoPropuesta.RECHAZADA },
       }),
     ]);
+
+    if (propuestasARechazar.length > 0) {
+      await this.prisma.notificacion.createMany({
+        data: propuestasARechazar.map((p) => ({
+          usuarioId: p.especialistaId,
+          tipo: 'PROPUESTA_RECHAZADA',
+          contenido: `Tu propuesta para el pedido "${propuesta.pedido.titulo}" fue rechazada porque el cliente eligió a otro especialista.`,
+          leido: false,
+        })),
+      });
+    }
 
     return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },

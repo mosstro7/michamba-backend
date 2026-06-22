@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EstadoPropuesta } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 
@@ -129,6 +130,19 @@ export class ChatService {
         remitente: { select: { id: true, nombre: true, apellido: true } },
       },
     });
+  }
+
+  async isChatClosed(chatId: string): Promise<boolean> {
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { pedidoId: true, especialistaId: true },
+    });
+    if (!chat) return true;
+    const propuesta = await this.prisma.propuesta.findFirst({
+      where: { pedidoId: chat.pedidoId, especialistaId: chat.especialistaId },
+      select: { estado: true },
+    });
+    return propuesta?.estado === EstadoPropuesta.RECHAZADA;
   }
 
   async saveMessage(chatId: string, senderId: string, content: string) {

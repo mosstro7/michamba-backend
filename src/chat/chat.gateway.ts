@@ -72,6 +72,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const canAccess = await this.chatService.isParticipant(data.chatId, userId);
     if (!canAccess) throw new WsException('No tenés acceso a este chat');
 
+    const isClosed = await this.chatService.isChatClosed(data.chatId);
+    if (isClosed) throw new WsException('Esta conversación está cerrada');
+
     const mensaje = await this.chatService.saveMessage(
       data.chatId,
       userId,
