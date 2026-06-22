@@ -61,8 +61,8 @@ export class ReportsService {
     return reporte;
   }
 
-  findAll() {
-    return this.prisma.reporte.findMany({
+  async findAll() {
+    const reportes = await this.prisma.reporte.findMany({
       select: {
         id: true,
         motivo: true,
@@ -73,12 +73,27 @@ export class ReportsService {
           select: {
             id: true,
             pedido: { select: { id: true, titulo: true } },
-            cliente: { select: { id: true, nombre: true, apellido: true, email: true } },
-            especialista: { select: { id: true, nombre: true, apellido: true, email: true } },
+            cliente: { select: { id: true, nombre: true, apellido: true, email: true, rol: true } },
+            especialista: { select: { id: true, nombre: true, apellido: true, email: true, rol: true } },
           },
         },
       },
       orderBy: { creadoEn: 'desc' },
+    });
+
+    return reportes.map((r) => {
+      const reportanteEsCliente = r.usuario.id === r.chat.cliente.id;
+      const reportado = reportanteEsCliente ? r.chat.especialista : r.chat.cliente;
+      return {
+        id: r.id,
+        motivo: r.motivo,
+        revisado: r.revisado,
+        creadoEn: r.creadoEn,
+        reportante: r.usuario,
+        reportado,
+        chat: { id: r.chat.id },
+        pedido: r.chat.pedido,
+      };
     });
   }
 }
