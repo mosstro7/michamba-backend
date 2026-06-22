@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoPedido } from '@prisma/client';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
@@ -85,5 +85,76 @@ export class OrdersService {
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     return pedido;
+  }
+
+  async cancel(id: string, userId: string, rol: Rol, motivo: string) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id },
+      select: { id: true, titulo: true, clienteId: true, estado: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.estado !== EstadoPedido.EN_PROGRESO) {
+      throw new BadRequestException('Solo se puede cancelar un pedido en progreso');
+    }
+
+    if (rol === Rol.CLIENTE) {
+      if (pedido.clienteId !== userId) {
+        throw new ForbiddenException('No sos el dueño de este pedido');
+      }
+
+      const propuestaAceptada = await this.prisma.propuesta.findFirst({
+        where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
+        select: { especialistaId: true },
+      });
+
+      await this.prisma.pedido.update({
+        where: { id },
+        data: { estado: EstadoPedido.CANCELADO },
+      });
+
+      if (propuestaAceptada) {
+        await this.prisma.notificacion.create({
+          data: {
+            usuarioId: propuestaAceptada.especialistaId,
+            tipo: 'PEDIDO_CANCELADO',
+            contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}"`,
+            leido: false,
+          },
+        });
+      }
+
+      return { estado: EstadoPedido.CANCELADO };
+    }
+
+    // ESPECIALISTA
+    const propuestaAceptada = await this.prisma.propuesta.findFirst({
+      where: { pedidoId: id, especialistaId: userId, estado: EstadoPropuesta.ACEPTADA },
+      select: { id: true },
+    });
+    if (!propuestaAceptada) {
+      throw new ForbiddenException('No sos el especialista asignado a este pedido');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.pedido.update({
+        where: { id },
+        data: { estado: EstadoPedido.ABIERTO },
+      }),
+      this.prisma.propuesta.update({
+        where: { id: propuestaAceptada.id },
+        data: { estado: EstadoPropuesta.RETIRADA },
+      }),
+    ]);
+
+    await this.prisma.notificacion.create({
+      data: {
+        usuarioId: pedido.clienteId,
+        tipo: 'PEDIDO_CANCELADO',
+        contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}"`,
+        leido: false,
+      },
+    });
+
+    return { estado: EstadoPedido.ABIERTO };
   }
 }
