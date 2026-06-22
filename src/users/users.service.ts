@@ -7,6 +7,29 @@ import { UpdateMeDto } from './dto/update-me.dto';
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async getMe(userId: string) {
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        email: true,
+        telefono: true,
+        barrio: true,
+        rol: true,
+        perfil: { select: { descripcion: true, especialidad: true, experiencia: true } },
+      },
+    });
+    return {
+      ...usuario,
+      descripcion: usuario?.perfil?.descripcion ?? null,
+      especialidad: usuario?.perfil?.especialidad ?? null,
+      experiencia: usuario?.perfil?.experiencia ?? null,
+      perfil: undefined,
+    };
+  }
+
   async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
     const { telefono, barrio, descripcion, especialidad, experiencia } = dto;
 

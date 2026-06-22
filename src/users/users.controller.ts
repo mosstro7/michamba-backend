@@ -1,4 +1,4 @@
-import { Body, Controller, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Rol } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -12,6 +12,12 @@ import { UsersService } from './users.service';
 @Controller('usuarios')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+  @Get('me')
+  @ApiOperation({ summary: 'Ver perfil propio completo (incluye telefono)' })
+  getMe(@CurrentUser() user: { id: string }) {
+    return this.usersService.getMe(user.id);
+  }
 
   @Patch('me')
   @ApiOperation({ summary: 'Actualizar perfil propio (telefono, barrio, descripcion, especialidad, experiencia)' })
