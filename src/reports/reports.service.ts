@@ -61,6 +61,20 @@ export class ReportsService {
     return reporte;
   }
 
+  async toggleRevisado(id: string) {
+    const reporte = await this.prisma.reporte.findUnique({
+      where: { id },
+      select: { revisado: true },
+    });
+    if (!reporte) throw new NotFoundException('Reporte no encontrado');
+
+    return this.prisma.reporte.update({
+      where: { id },
+      data: { revisado: !reporte.revisado },
+      select: { id: true, motivo: true, revisado: true, creadoEn: true },
+    });
+  }
+
   async findAll() {
     const reportes = await this.prisma.reporte.findMany({
       select: {

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Rol } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -27,5 +27,13 @@ export class ReportsController {
   @ApiOperation({ summary: 'Listar todos los reportes (solo ADMIN)' })
   findAll() {
     return this.reportsService.findAll();
+  }
+
+  @Patch(':id/revisado')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ADMIN)
+  @ApiOperation({ summary: 'Togglear campo revisado de un reporte (solo ADMIN)' })
+  toggleRevisado(@Param('id') id: string) {
+    return this.reportsService.toggleRevisado(id);
   }
 }
