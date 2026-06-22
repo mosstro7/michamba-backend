@@ -3,6 +3,7 @@ import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
+import { FinalizeOrderDto } from './dto/finalize-order.dto';
 
 @Injectable()
 export class OrdersService {
@@ -85,6 +86,46 @@ export class OrdersService {
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     return pedido;
+  }
+
+  async finalizar(id: string, clienteId: string, dto: FinalizeOrderDto) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id },
+      select: { id: true, clienteId: true, estado: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
+    if (pedido.estado !== EstadoPedido.EN_PROGRESO) {
+      throw new BadRequestException('Solo se puede finalizar un pedido en progreso');
+    }
+
+    const propuestaAceptada = await this.prisma.propuesta.findFirst({
+      where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
+      select: { especialistaId: true },
+    });
+    if (!propuestaAceptada) {
+      throw new BadRequestException('No hay propuesta aceptada para este pedido');
+    }
+
+    const [, calificacion] = await this.prisma.$transaction([
+      this.prisma.pedido.update({
+        where: { id },
+        data: { estado: EstadoPedido.FINALIZADO },
+      }),
+      this.prisma.calificacion.create({
+        data: {
+          pedidoId: id,
+          clienteId,
+          especialistaId: propuestaAceptada.especialistaId,
+          puntuacion: dto.puntuacion,
+          comentario: dto.comentario,
+        },
+      }),
+    ]);
+
+    return calificacion;
   }
 
   async cancel(id: string, userId: string, rol: Rol, motivo: string) {

@@ -57,6 +57,8 @@ model Usuario {
   chatsComoCliente      Chat[] @relation("ChatsCliente")
   chatsComoEspecialista Chat[] @relation("ChatsEspecialista")
   reportes        Reporte[]
+  calificacionesComoCliente      Calificacion[] @relation("CalificacionesComoCliente")
+  calificacionesComoEspecialista Calificacion[] @relation("CalificacionesComoEspecialista")
 
   @@map("usuarios")
 }
@@ -113,10 +115,11 @@ model Pedido {
 
   cliente    Usuario   @relation("PedidosCliente", fields: [clienteId], references: [id])
   categoria  Categoria @relation(fields: [categoriaId], references: [id])
-  propuestas Propuesta[]
-  chats      Chat[]
-  resenas    Resena[]
-  reclamos   Reclamo[]
+  propuestas   Propuesta[]
+  chats        Chat[]
+  resenas      Resena[]
+  reclamos     Reclamo[]
+  calificacion Calificacion?
 
   @@map("pedidos")
 }
@@ -223,6 +226,22 @@ model Reporte {
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 
   @@map("reportes")
+}
+
+model Calificacion {
+  id             String   @id @default(cuid())
+  pedidoId       String   @unique
+  clienteId      String
+  especialistaId String
+  puntuacion     Int
+  comentario     String
+  creadoEn       DateTime @default(now())
+
+  pedido       Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  cliente      Usuario @relation("CalificacionesComoCliente", fields: [clienteId], references: [id])
+  especialista Usuario @relation("CalificacionesComoEspecialista", fields: [especialistaId], references: [id])
+
+  @@map("calificaciones")
 }
 
 model Reclamo {

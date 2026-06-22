@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { OrdersService } from './orders.service';
 
@@ -44,6 +45,18 @@ export class OrdersController {
   @ApiOperation({ summary: 'Ver detalle de un pedido' })
   findOne(@Param('id') id: string) {
     return this.ordersService.findOne(id);
+  }
+
+  @Patch(':id/finalizar')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @ApiOperation({ summary: 'Finalizar pedido y dejar calificación (solo CLIENTE dueño)' })
+  finalizar(
+    @Param('id') id: string,
+    @Body() dto: FinalizeOrderDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.ordersService.finalizar(id, user.id, dto);
   }
 
   @Patch(':id/cancel')
