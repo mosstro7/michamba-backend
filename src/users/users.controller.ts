@@ -1,15 +1,24 @@
-import { Controller, Get, Param } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Patch, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Rol } from '@prisma/client';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { UpdateMeDto } from './dto/update-me.dto';
 import { UsersService } from './users.service';
 
-@ApiTags('Especialistas')
-@Controller('especialistas')
+@ApiTags('Usuarios')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('usuarios')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @Get(':id/perfil')
-  @ApiOperation({ summary: 'Perfil público de especialista con calificaciones' })
-  getEspecialistaPerfil(@Param('id') id: string) {
-    return this.usersService.getEspecialistaPerfil(id);
+  @Patch('me')
+  @ApiOperation({ summary: 'Actualizar perfil propio (telefono, barrio, descripcion, especialidad, experiencia)' })
+  updateMe(
+    @Body() dto: UpdateMeDto,
+    @CurrentUser() user: { id: string; rol: Rol },
+  ) {
+    return this.usersService.updateMe(user.id, user.rol, dto);
   }
 }

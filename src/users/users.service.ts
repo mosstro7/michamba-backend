@@ -1,15 +1,57 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { UpdateMeDto } from './dto/update-me.dto';
 
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
+    const { telefono, barrio, descripcion, especialidad, experiencia } = dto;
+
+    const usuario = await this.prisma.usuario.update({
+      where: { id: userId },
+      data: {
+        ...(telefono !== undefined && { telefono }),
+        ...(barrio !== undefined && { barrio }),
+      },
+      select: { id: true, nombre: true, apellido: true, email: true, barrio: true, rol: true },
+    });
+
+    if (
+      rol === Rol.ESPECIALISTA &&
+      (descripcion !== undefined || especialidad !== undefined || experiencia !== undefined)
+    ) {
+      await this.prisma.perfilEspecialista.upsert({
+        where: { usuarioId: userId },
+        create: {
+          usuarioId: userId,
+          ...(descripcion !== undefined && { descripcion }),
+          ...(especialidad !== undefined && { especialidad }),
+          ...(experiencia !== undefined && { experiencia }),
+        },
+        update: {
+          ...(descripcion !== undefined && { descripcion }),
+          ...(especialidad !== undefined && { especialidad }),
+          ...(experiencia !== undefined && { experiencia }),
+        },
+      });
+    }
+
+    return usuario;
+  }
+
   async getEspecialistaPerfil(id: string) {
     const usuario = await this.prisma.usuario.findUnique({
       where: { id },
-      select: { id: true, nombre: true, apellido: true, rol: true },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        rol: true,
+        perfil: { select: { descripcion: true, especialidad: true, experiencia: true } },
+      },
     });
     if (!usuario || usuario.rol !== Rol.ESPECIALISTA) {
       throw new NotFoundException('Especialista no encontrado');
@@ -36,6 +78,9 @@ export class UsersService {
       id: usuario.id,
       nombre: usuario.nombre,
       apellido: usuario.apellido,
+      descripcion: usuario.perfil?.descripcion ?? null,
+      especialidad: usuario.perfil?.especialidad ?? null,
+      experiencia: usuario.perfil?.experiencia ?? null,
       totalTrabajosFinalizados: totalTrabajos,
       promedioPuntuacion: promedioPuntuacion !== null ? Math.round(promedioPuntuacion * 10) / 10 : null,
       calificaciones: calificaciones.map((c) => ({

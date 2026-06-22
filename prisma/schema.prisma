@@ -67,6 +67,7 @@ model PerfilEspecialista {
   id            String  @id @default(cuid())
   usuarioId     String  @unique
   descripcion   String?
+  especialidad  String?
   experiencia   String?
   precioBase    Float?
   ratingPromedio Float   @default(0)
