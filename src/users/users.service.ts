@@ -42,7 +42,7 @@ export class UsersService {
         puntuacion: c.puntuacion,
         comentario: c.comentario,
         creadoEn: c.creadoEn,
-        cliente: `${c.cliente.nombre} ${c.cliente.apellido}`,
+        cliente: c.cliente,
       })),
     };
   }
