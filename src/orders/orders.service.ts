@@ -71,8 +71,13 @@ export class OrdersService {
             descripcion: true,
             precioOferta: true,
             estado: true,
+            version: true,
             createdAt: true,
             especialista: { select: { id: true, nombre: true, apellido: true } },
+            versionHistory: {
+              orderBy: { version: 'desc' as const },
+              select: { version: true, precio: true, mensaje: true, creadoEn: true },
+            },
           },
           orderBy: { createdAt: 'asc' },
         },
