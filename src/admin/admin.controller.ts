@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Rol } from '@prisma/client';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -28,7 +29,7 @@ export class AdminController {
 
   @Delete('usuarios/:id')
   @ApiOperation({ summary: 'Eliminar usuario por id' })
-  remove(@Param('id') id: string) {
-    return this.adminService.deleteUsuario(id);
+  remove(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.adminService.deleteUsuario(id, user.id);
   }
 }
