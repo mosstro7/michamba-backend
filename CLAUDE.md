@@ -43,6 +43,8 @@ src/
   categories/
   chat/
   notifications/
+  reports/
+  users/
   prisma/
 ```
 
@@ -53,14 +55,17 @@ src/
 
 ---
 
-## Schema de base de datos (12 modelos Prisma)
+## Schema de base de datos (14 modelos Prisma)
 
 ```
 Usuario, PerfilEspecialista, Categoria, EspecialistaCategoria,
-Pedido, Propuesta, Chat, Mensaje, Resena, Notificacion, Reclamo, Reporte
+Pedido, Propuesta, PropuestaVersion, Chat, Mensaje, Resena,
+Notificacion, Reclamo, Reporte, Calificacion
 ```
 
-`EstadoPropuesta`: PENDIENTE, ACEPTADA, RECHAZADA, RETIRADA.
+`EstadoPedido`: ABIERTO, EN_PROGRESO, FINALIZADO, CANCELADO.  
+`EstadoPropuesta`: PENDIENTE, ACEPTADA, RECHAZADA, RETIRADA.  
+`Calificacion` (tabla `calificaciones`, migración `20260622120301_add_calificacion`): una por pedido (`pedidoId` único), con `clienteId`, `especialistaId`, `puntuacion`, `comentario`.
 
 ---
 
@@ -72,20 +77,33 @@ Pedido, Propuesta, Chat, Mensaje, Resena, Notificacion, Reclamo, Reporte
 - La cuenta admin se crea por seed, no por registro público
 - Solo una reseña por pedido por usuario
 - Cualquier participante de un chat puede reportarlo (`POST /reports`); se crea una `Notificacion` para todos los usuarios ADMIN
+- Finalizar pedido (`PATCH /orders/:id/finalizar`, solo CLIENTE dueño, pedido EN_PROGRESO): en una transacción pasa el pedido a FINALIZADO y crea la `Calificacion` del especialista de la propuesta ACEPTADA (`{ puntuacion, comentario }`)
+- Cancelar pedido (`PATCH /orders/:id/cancel`, pedido EN_PROGRESO, con `motivo`):
+  - CLIENTE dueño → pedido CANCELADO, notifica al especialista asignado
+  - ESPECIALISTA asignado → pedido vuelve a ABIERTO y su propuesta pasa a RETIRADA (transacción), notifica al cliente
+  - Ambas notificaciones son tipo `PEDIDO_CANCELADO` e incluyen el motivo
+- Al aceptar una propuesta se notifica a los especialistas rechazados; en chats cerrados no se pueden enviar mensajes
+- Admin no puede borrar usuarios con rol ADMIN ni su propia cuenta (`DELETE /admin/usuarios/:id` → 403)
 
 ---
 
 ## Estado actual del MVP (todo deployado y funcional)
 
 ### ✅ Backend completado
-- AuthModule (register, login, refresh, guards)
-- AdminModule (panel, gestión de usuarios)
-- OrdersModule (CRUD, filtros por categoría y barrio)
+- AuthModule (register, login, guards). El login devuelve access (15m) + refresh (7d), pero **no existe `POST /auth/refresh`** todavía y el refresh token no se persiste
+- AdminModule (panel, gestión de usuarios, con protección contra borrar ADMIN y auto-borrado)
+- OrdersModule (CRUD, filtros por categoría y barrio, `GET /orders/mine`, `PATCH /orders/:id/finalizar` con calificación, `PATCH /orders/:id/cancel`). `GET /orders/:id` expone `especialistaId` en cada propuesta (desde `bd78953`)
+- UsersModule:
+  - `GET /usuarios/me` → perfil propio completo, incluye `telefono`
+  - `PATCH /usuarios/me` → edita `telefono`, `barrio`, `descripcion`, `especialidad`, `experiencia`
+  - `GET /especialistas/:id/perfil` → perfil público con campos de perfil y calificaciones (cada una con `cliente` como objeto)
 - CategoriesModule (público)
 - ProposalsModule (crear, aceptar con lógica atómica, `GET /proposals/mine`, propuestas por pedido extendidas para ESPECIALISTA, `PATCH /proposals/:id` para editar o cambiar estado a RECHAZADA/RETIRADA)
 - ChatModule: chat en tiempo real con Socket.IO, soporta múltiples chats por pedido (uno por especialista), `POST /chats`, `GET /chats`, `GET /chats/order/:orderId`, `GET /chats/:id`, `GET /chats/:id/messages`
-- ReportsModule: `POST /reports` (cualquier usuario autenticado participante de un chat), `GET /reports` (solo ADMIN, con datos de chat/pedido/usuario); notifica a todos los ADMIN al crear un reporte
-- CORS configurado (HTTP y WebSocket) para el origen de Vercel
+- ReportsModule: `POST /reports` (cualquier usuario autenticado participante de un chat), `GET /reports` (solo ADMIN, con datos de chat/pedido/usuario y campos explícitos `reportante`/`reportado`), `PATCH /reports/:id/revisado` (solo ADMIN, togglea `revisado`); notifica a todos los ADMIN al crear un reporte
+- CORS configurado:
+  - HTTP (`main.ts`): Vercel + `localhost:5173` + `localhost:3000`
+  - WebSocket (`chat.gateway.ts`): Vercel + `localhost:5173` (falta `localhost:3000`)
 - Prisma seed: admin + 8 categorías
 
 ### ✅ Frontend completado
@@ -97,14 +115,14 @@ Pedido, Propuesta, Chat, Mensaje, Resena, Notificacion, Reclamo, Reporte
 - PWA configurada (manifest, theme_color #0F766E, standalone)
 - Navbar persistente por rol, avatares con iniciales hash-coloreadas
 
-### 🔄 Pendiente inmediato
-1. **Bug en `POST /chats`**: el frontend llama `createChat(pedidoId, especialistaId)` pasando un `especialistaId` incorrecto. Causa más probable: `GET /proposals?orderId=...` (rol CLIENTE) devuelve cada propuesta con un objeto anidado `especialista: { id, nombre, apellido, perfil }` y NO un campo plano `especialistaId` (ver `proposals.service.ts` → `findByOrder`, select del branch CLIENTE). El frontend probablemente está usando `propuesta.id` (id de la propuesta) en vez de `propuesta.especialista.id` (que es el `Usuario.id` real, contra el que el backend valida en `chat.service.ts` → `createChat`). Si el id recibido no corresponde a un `Usuario` con propuesta para ese pedido, falla con `NotFoundException('El especialista no tiene una propuesta para este pedido')`.
-   - Fix recomendado: del lado frontend, usar `propuesta.especialista.id`. Si se prefiere simplificar el contrato, se puede evaluar agregar un campo plano `especialistaId` a la respuesta de `findByOrder` (no implementado todavía, pendiente de decisión).
+> Nota: el bug de `POST /chats` (frontend mandaba un `especialistaId` incorrecto) se da por resuelto del lado backend: desde `bd78953`, `GET /orders/:id` expone `especialistaId` plano en cada propuesta, que es el `Usuario.id` que valida `chat.service.ts` → `createChat`.
 
 ### 🔄 Pendiente
 1. Perfil completo de especialista (especialidades, foto, adjuntos verificación)
-2. Refresh token automático en frontend
-3. Migración de Vercel a Cloudflare Pages
+2. `POST /auth/refresh` en backend (prerequisito del refresh automático en frontend)
+3. Refresh token automático en frontend
+4. Notificaciones en tiempo real (hoy solo se persisten en `Notificacion`)
+5. Migración de Vercel a Cloudflare Pages
 
 ---
 
