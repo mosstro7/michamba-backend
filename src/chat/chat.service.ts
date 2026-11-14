@@ -84,6 +84,7 @@ export class ChatService {
         where: { id: chatId },
         select: {
           id: true,
+          especialistaId: true,
           createdAt: true,
           pedido: {
             select: {
@@ -216,6 +217,7 @@ export class ChatService {
     return chats.map((chat) => ({
       id: chat.id,
       pedidoId: chat.pedidoId,
+      especialistaId: chat.especialistaId,
       especialista: chat.especialista,
       ultimoMensaje: chat.mensajes[0] ?? null,
       mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
@@ -230,6 +232,7 @@ export class ChatService {
       },
       select: {
         id: true,
+        especialistaId: true,
         createdAt: true,
         pedido: {
           select: {

@@ -45,6 +45,7 @@ export class ProposalsService {
       },
       select: {
         id: true,
+        especialistaId: true,
         pedidoId: true,
         descripcion: true,
         precioOferta: true,
@@ -64,6 +65,7 @@ export class ProposalsService {
         where: { pedidoId: orderId, especialistaId: userId },
         select: {
           id: true,
+          especialistaId: true,
           descripcion: true,
           precioOferta: true,
           estado: true,
@@ -88,6 +90,7 @@ export class ProposalsService {
       where: { pedidoId: orderId },
       select: {
         id: true,
+        especialistaId: true,
         descripcion: true,
         precioOferta: true,
         estado: true,
@@ -112,6 +115,7 @@ export class ProposalsService {
       where: { especialistaId },
       select: {
         id: true,
+        especialistaId: true,
         descripcion: true,
         precioOferta: true,
         estado: true,
@@ -187,6 +191,7 @@ export class ProposalsService {
       where: { id: propuestaId },
       select: {
         id: true,
+        especialistaId: true,
         pedidoId: true,
         descripcion: true,
         precioOferta: true,
@@ -222,6 +227,7 @@ export class ProposalsService {
       data: { estado },
       select: {
         id: true,
+        especialistaId: true,
         pedidoId: true,
         descripcion: true,
         precioOferta: true,
@@ -291,6 +297,7 @@ export class ProposalsService {
       where: { id: propuestaId },
       select: {
         id: true,
+        especialistaId: true,
         pedidoId: true,
         precioOferta: true,
         estado: true,
