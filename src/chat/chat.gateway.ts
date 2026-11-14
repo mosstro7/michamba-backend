@@ -15,7 +15,7 @@ import { ChatService } from './chat.service';
 
 @WebSocketGateway({
   cors: {
-    origin: ['https://michamba-web-app.vercel.app', 'http://localhost:5173'],
+    origin: ['https://michamba-web-app.vercel.app', 'http://localhost:5173', 'http://localhost:3000'],
     credentials: true,
   },
   transports: ['websocket', 'polling'],
