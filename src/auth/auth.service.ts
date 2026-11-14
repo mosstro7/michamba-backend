@@ -6,9 +6,11 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { JwtPayload } from './strategies/jwt.strategy';
 
 @Injectable()
 export class AuthService {
@@ -49,20 +51,8 @@ export class AuthService {
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) throw new UnauthorizedException('Credenciales inválidas');
 
-    const payload = { sub: user.id, email: user.email, rol: user.rol };
-
-    const accessToken = this.jwt.sign(payload, {
-      secret: this.config.getOrThrow('JWT_SECRET'),
-      expiresIn: '15m',
-    });
-    const refreshToken = this.jwt.sign(payload, {
-      secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
-      expiresIn: '7d',
-    });
-
     return {
-      accessToken,
-      refreshToken,
+      ...this.signTokens(user),
       user: {
         id: user.id,
         nombre: user.nombre,
@@ -72,5 +62,43 @@ export class AuthService {
         verificado: user.verificado,
       },
     };
+  }
+
+  // Refresh stateless: no se persiste nada. La revocación se logra
+  // desactivando el usuario (se chequea activo acá y en JwtStrategy).
+  async refresh(refreshToken: string) {
+    let payload: JwtPayload;
+    try {
+      payload = await this.jwt.verifyAsync<JwtPayload>(refreshToken, {
+        secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Refresh token inválido o vencido');
+    }
+
+    const user = await this.prisma.usuario.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, email: true, rol: true, activo: true },
+    });
+    if (!user || !user.activo) {
+      throw new UnauthorizedException('Refresh token inválido o vencido');
+    }
+
+    return this.signTokens(user);
+  }
+
+  private signTokens(user: { id: string; email: string; rol: Rol }) {
+    const payload: JwtPayload = { sub: user.id, email: user.email, rol: user.rol };
+
+    const accessToken = this.jwt.sign(payload, {
+      secret: this.config.getOrThrow('JWT_SECRET'),
+      expiresIn: this.config.get('JWT_EXPIRES_IN', '15m'),
+    });
+    const refreshToken = this.jwt.sign(payload, {
+      secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
+      expiresIn: this.config.get('JWT_REFRESH_EXPIRES_IN', '7d'),
+    });
+
+    return { accessToken, refreshToken };
   }
 }

@@ -90,7 +90,10 @@ Notificacion, Reclamo, Reporte, Calificacion
 ## Estado actual del MVP (todo deployado y funcional)
 
 ### ✅ Backend completado
-- AuthModule (register, login, guards). El login devuelve access (15m) + refresh (7d), pero **no existe `POST /auth/refresh`** todavía y el refresh token no se persiste
+- AuthModule (register, login, refresh, guards):
+  - El login devuelve access + refresh. Duraciones desde `JWT_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` (defaults `15m` / `7d`)
+  - `POST /auth/refresh` (público) recibe `{ refreshToken }` y devuelve `{ accessToken, refreshToken }` nuevos. Verifica con `JWT_REFRESH_SECRET` y reconstruye el payload `{ sub, email, rol }` desde la base, así un cambio de rol se refleja. Devuelve 401 si el token es inválido o vencido, o si el usuario no existe o está inactivo
+  - **Decisión: refresh stateless**, no se persiste nada en la base. La revocación real se logra desactivando el usuario (`activo = false`), porque tanto `JwtStrategy.validate` como `/auth/refresh` chequean `activo` en cada uso
 - AdminModule (panel, gestión de usuarios, con protección contra borrar ADMIN y auto-borrado)
 - OrdersModule (CRUD, filtros por categoría y barrio, `GET /orders/mine`, `PATCH /orders/:id/finalizar` con calificación, `PATCH /orders/:id/cancel`). `GET /orders/:id` expone `especialistaId` en cada propuesta (desde `bd78953`)
 - UsersModule:
@@ -119,10 +122,9 @@ Notificacion, Reclamo, Reporte, Calificacion
 
 ### 🔄 Pendiente
 1. Perfil completo de especialista (especialidades, foto, adjuntos verificación)
-2. `POST /auth/refresh` en backend (prerequisito del refresh automático en frontend)
-3. Refresh token automático en frontend
-4. Notificaciones en tiempo real (hoy solo se persisten en `Notificacion`)
-5. Migración de Vercel a Cloudflare Pages
+2. Refresh token automático en frontend (el backend ya expone `POST /auth/refresh`)
+3. Notificaciones en tiempo real (hoy solo se persisten en `Notificacion`)
+4. Migración de Vercel a Cloudflare Pages
 
 ---
 
