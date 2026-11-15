@@ -200,7 +200,7 @@ export class ChatService {
         mensajes: {
           orderBy: { createdAt: 'desc' },
           take: 1,
-          select: { contenido: true, createdAt: true },
+          select: { contenido: true, createdAt: true, remitenteId: true },
         },
       },
       orderBy: { createdAt: 'desc' },
