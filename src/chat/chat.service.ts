@@ -102,6 +102,7 @@ export class ChatService {
               contenido: true,
               leido: true,
               createdAt: true,
+              remitenteId: true,
               remitente: { select: { id: true, nombre: true, apellido: true } },
             },
           },
@@ -128,6 +129,7 @@ export class ChatService {
         contenido: true,
         leido: true,
         createdAt: true,
+        remitenteId: true,
         remitente: { select: { id: true, nombre: true, apellido: true } },
       },
     });
@@ -155,6 +157,7 @@ export class ChatService {
         contenido: true,
         leido: true,
         createdAt: true,
+        remitenteId: true,
         remitente: { select: { id: true, nombre: true, apellido: true } },
       },
     });
@@ -246,7 +249,7 @@ export class ChatService {
         mensajes: {
           orderBy: { createdAt: 'desc' },
           take: 1,
-          select: { contenido: true, createdAt: true },
+          select: { contenido: true, createdAt: true, remitenteId: true },
         },
       },
       orderBy: { createdAt: 'desc' },
