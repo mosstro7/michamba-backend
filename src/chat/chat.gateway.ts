@@ -3,12 +3,13 @@ import {
   MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
   WsException,
 } from '@nestjs/websockets';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, TokenExpiredError } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import { ChatService } from './chat.service';
@@ -20,7 +21,9 @@ import { ChatService } from './chat.service';
   },
   transports: ['websocket', 'polling'],
 })
-export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class ChatGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+{
   @WebSocketServer()
   server: Server;
 
@@ -30,19 +33,37 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly configService: ConfigService,
   ) {}
 
-  handleConnection(client: Socket) {
-    try {
+  // La autenticación va en un middleware y no en handleConnection: así el
+  // handshake se rechaza antes de conectar y el cliente recibe connect_error
+  // con err.data.code, en vez de un connect seguido de "io server disconnect".
+  afterInit(server: Server) {
+    server.use((socket, next) => {
       const token =
-        (client.handshake.auth as Record<string, string>)?.token ??
-        client.handshake.headers.authorization?.split(' ')[1];
-      const payload = this.jwtService.verify(token, {
-        secret: this.configService.getOrThrow<string>('JWT_SECRET'),
-      });
-      client.data.userId = payload.sub as string;
-    } catch {
-      client.disconnect();
-    }
+        (socket.handshake.auth as Record<string, string>)?.token ??
+        socket.handshake.headers.authorization?.split(' ')[1];
+      if (!token) return next(this.authError('TOKEN_MISSING'));
+
+      try {
+        const payload = this.jwtService.verify(token, {
+          secret: this.configService.getOrThrow<string>('JWT_SECRET'),
+        });
+        socket.data.userId = payload.sub as string;
+        next();
+      } catch (e) {
+        next(
+          this.authError(
+            e instanceof TokenExpiredError ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
+          ),
+        );
+      }
+    });
   }
+
+  private authError(code: 'TOKEN_MISSING' | 'TOKEN_EXPIRED' | 'TOKEN_INVALID') {
+    return Object.assign(new Error('No autenticado'), { data: { code } });
+  }
+
+  handleConnection(_client: Socket) {}
 
   handleDisconnect(_client: Socket) {}
 
