@@ -13,6 +13,7 @@ import { JwtService, TokenExpiredError } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import { ChatService } from './chat.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @WebSocketGateway({
   cors: {
@@ -31,12 +32,14 @@ export class ChatGateway
     private readonly chatService: ChatService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   // La autenticación va en un middleware y no en handleConnection: así el
   // handshake se rechaza antes de conectar y el cliente recibe connect_error
   // con err.data.code, en vez de un connect seguido de "io server disconnect".
   afterInit(server: Server) {
+    this.realtime.setServer(server);
     server.use((socket, next) => {
       const token =
         (socket.handshake.auth as Record<string, string>)?.token ??
@@ -48,6 +51,7 @@ export class ChatGateway
           secret: this.configService.getOrThrow<string>('JWT_SECRET'),
         });
         socket.data.userId = payload.sub as string;
+        socket.data.rol = payload.rol as string;
         next();
       } catch (e) {
         next(
@@ -63,7 +67,10 @@ export class ChatGateway
     return Object.assign(new Error('No autenticado'), { data: { code } });
   }
 
-  handleConnection(_client: Socket) {}
+  // Sala por usuario: RealtimeService.emitToUser emite a user:<id>.
+  async handleConnection(client: Socket) {
+    await client.join(RealtimeService.userRoom(client.data.userId as string));
+  }
 
   handleDisconnect(_client: Socket) {}
 
