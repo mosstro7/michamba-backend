@@ -1,0 +1,15 @@
+// En la base `Notificacion.tipo` es un String libre; acá se fija el conjunto
+// válido para no tipear strings sueltos en los servicios.
+export const TIPOS_NOTIFICACION = [
+  'PROPUESTA_NUEVA',
+  'PROPUESTA_ACTUALIZADA',
+  'PROPUESTA_ACEPTADA',
+  'PROPUESTA_RECHAZADA',
+  'PROPUESTA_RETIRADA',
+  'PEDIDO_CANCELADO',
+  'PEDIDO_FINALIZADO',
+  'CHAT_NUEVO',
+  'CHAT_REPORTADO',
+] as const;
+
+export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];

@@ -209,9 +209,13 @@ model Notificacion {
   contenido String
   leido     Boolean  @default(false)
   createdAt DateTime @default(now())
+  // Sin FK a propósito: solo sirven para armar el link en el frontend.
+  pedidoId  String?
+  chatId    String?
 
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 
+  @@index([usuarioId, leido, createdAt])
   @@map("notificaciones")
 }
 
