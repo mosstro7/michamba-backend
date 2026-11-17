@@ -37,7 +37,7 @@ export class ProposalsService {
     });
     if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
 
-    return this.prisma.propuesta.create({
+    const creada = await this.prisma.propuesta.create({
       data: {
         pedidoId: dto.orderId,
         especialistaId,
@@ -59,6 +59,18 @@ export class ProposalsService {
         versionHistory: VERSION_HISTORY_SELECT,
       },
     });
+
+    await this.notifications.notify(
+      pedido.clienteId,
+      {
+        tipo: 'PROPUESTA_NUEVA',
+        contenido: `Recibiste una propuesta nueva para tu pedido "${pedido.titulo}".`,
+        pedidoId: pedido.id,
+      },
+      especialistaId,
+    );
+
+    return creada;
   }
 
   async findByOrder(orderId: string, userId: string, rol: Rol) {
@@ -229,7 +241,7 @@ export class ProposalsService {
       }
     }
 
-    return this.prisma.propuesta.update({
+    const actualizada = await this.prisma.propuesta.update({
       where: { id: propuesta.id },
       data: { estado },
       select: {
@@ -243,6 +255,30 @@ export class ProposalsService {
         versionHistory: VERSION_HISTORY_SELECT,
       },
     });
+
+    if (estado === EstadoPropuesta.RECHAZADA) {
+      await this.notifications.notify(
+        propuesta.especialistaId,
+        {
+          tipo: 'PROPUESTA_RECHAZADA',
+          contenido: `El cliente rechazó tu propuesta para el pedido "${propuesta.pedido.titulo}".`,
+          pedidoId: propuesta.pedidoId,
+        },
+        userId,
+      );
+    } else {
+      await this.notifications.notify(
+        propuesta.pedido.clienteId,
+        {
+          tipo: 'PROPUESTA_RETIRADA',
+          contenido: `El especialista retiró su propuesta para tu pedido "${propuesta.pedido.titulo}".`,
+          pedidoId: propuesta.pedidoId,
+        },
+        userId,
+      );
+    }
+
+    return actualizada;
   }
 
   async accept(propuestaId: string, clienteId: string) {
@@ -288,6 +324,16 @@ export class ProposalsService {
         data: { estado: EstadoPropuesta.RECHAZADA },
       }),
     ]);
+
+    await this.notifications.notify(
+      propuesta.especialistaId,
+      {
+        tipo: 'PROPUESTA_ACEPTADA',
+        contenido: `El cliente aceptó tu propuesta para el pedido "${propuesta.pedido.titulo}".`,
+        pedidoId: propuesta.pedidoId,
+      },
+      clienteId,
+    );
 
     await this.notifications.notify(
       propuestasARechazar.map((p) => p.especialistaId),

@@ -5,16 +5,20 @@ import {
 } from '@nestjs/common';
 import { EstadoPropuesta } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 
 @Injectable()
 export class ChatService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async createChat(dto: CreateChatDto, clienteId: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: dto.pedidoId },
-      select: { clienteId: true },
+      select: { clienteId: true, titulo: true },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.clienteId !== clienteId) {
@@ -38,13 +42,27 @@ export class ChatService {
     });
     if (existing) return existing;
 
-    return this.prisma.chat.create({
+    const chat = await this.prisma.chat.create({
       data: {
         pedidoId: dto.pedidoId,
         clienteId,
         especialistaId: dto.especialistaId,
       },
     });
+
+    // Solo al crear: si el chat ya existía se devolvió arriba sin notificar.
+    await this.notifications.notify(
+      dto.especialistaId,
+      {
+        tipo: 'CHAT_NUEVO',
+        contenido: `El cliente abrió un chat con vos por el pedido "${pedido.titulo}".`,
+        pedidoId: dto.pedidoId,
+        chatId: chat.id,
+      },
+      clienteId,
+    );
+
+    return chat;
   }
 
   private async findChatWithParticipants(chatId: string) {

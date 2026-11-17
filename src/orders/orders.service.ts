@@ -95,7 +95,7 @@ export class OrdersService {
   async finalizar(id: string, clienteId: string, dto: FinalizeOrderDto) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id },
-      select: { id: true, clienteId: true, estado: true },
+      select: { id: true, titulo: true, clienteId: true, estado: true },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.clienteId !== clienteId) {
@@ -128,6 +128,16 @@ export class OrdersService {
         },
       }),
     ]);
+
+    await this.notifications.notify(
+      propuestaAceptada.especialistaId,
+      {
+        tipo: 'PEDIDO_FINALIZADO',
+        contenido: `El cliente finalizó el pedido "${pedido.titulo}" y te calificó con ${dto.puntuacion} estrellas.`,
+        pedidoId: id,
+      },
+      clienteId,
+    );
 
     return calificacion;
   }
