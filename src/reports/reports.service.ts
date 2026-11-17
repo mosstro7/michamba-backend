@@ -1,11 +1,15 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateReportDto } from './dto/create-report.dto';
 
 @Injectable()
 export class ReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async create(dto: CreateReportDto, userId: string) {
     const chat = await this.prisma.chat.findUnique({
@@ -47,16 +51,11 @@ export class ReportsService {
       where: { rol: Rol.ADMIN },
       select: { id: true },
     });
-    if (admins.length > 0) {
-      await this.prisma.notificacion.createMany({
-        data: admins.map((admin) => ({
-          usuarioId: admin.id,
-          tipo: 'CHAT_REPORTADO',
-          contenido,
-          leido: false,
-        })),
-      });
-    }
+    await this.notifications.notify(
+      admins.map((admin) => admin.id),
+      { tipo: 'CHAT_REPORTADO', contenido, pedidoId: chat.pedido.id, chatId: chat.id },
+      userId,
+    );
 
     return reporte;
   }

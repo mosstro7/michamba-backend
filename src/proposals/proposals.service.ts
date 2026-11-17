@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { EstadoPedido, EstadoPropuesta, Propuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 
@@ -17,7 +18,10 @@ const VERSION_HISTORY_SELECT = {
 
 @Injectable()
 export class ProposalsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async create(dto: CreateProposalDto, especialistaId: string) {
     const pedido = await this.prisma.pedido.findUnique({
@@ -178,14 +182,17 @@ export class ProposalsService {
       this.prisma.propuestaVersion.create({
         data: { propuestaId, version: newVersion, precio: versionPrecio, mensaje: versionMensaje },
       }),
-      this.prisma.notificacion.create({
-        data: {
-          usuarioId: propuesta.pedido.clienteId,
-          tipo: 'PROPUESTA_ACTUALIZADA',
-          contenido: `El especialista actualizó su propuesta a v${newVersion} para tu pedido: ${propuesta.pedido.titulo}`,
-        },
-      }),
     ]);
+
+    await this.notifications.notify(
+      propuesta.pedido.clienteId,
+      {
+        tipo: 'PROPUESTA_ACTUALIZADA',
+        contenido: `El especialista actualizó su propuesta a v${newVersion} para tu pedido: ${propuesta.pedido.titulo}`,
+        pedidoId: propuesta.pedidoId,
+      },
+      userId,
+    );
 
     return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
@@ -282,16 +289,15 @@ export class ProposalsService {
       }),
     ]);
 
-    if (propuestasARechazar.length > 0) {
-      await this.prisma.notificacion.createMany({
-        data: propuestasARechazar.map((p) => ({
-          usuarioId: p.especialistaId,
-          tipo: 'PROPUESTA_RECHAZADA',
-          contenido: `Tu propuesta para el pedido "${propuesta.pedido.titulo}" fue rechazada porque el cliente eligió a otro especialista.`,
-          leido: false,
-        })),
-      });
-    }
+    await this.notifications.notify(
+      propuestasARechazar.map((p) => p.especialistaId),
+      {
+        tipo: 'PROPUESTA_RECHAZADA',
+        contenido: `Tu propuesta para el pedido "${propuesta.pedido.titulo}" fue rechazada porque el cliente eligió a otro especialista.`,
+        pedidoId: propuesta.pedidoId,
+      },
+      clienteId,
+    );
 
     return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },

@@ -1,13 +1,17 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async create(dto: CreateOrderDto, clienteId: string) {
     const categoria = await this.prisma.categoria.findUnique({
@@ -154,14 +158,15 @@ export class OrdersService {
       });
 
       if (propuestaAceptada) {
-        await this.prisma.notificacion.create({
-          data: {
-            usuarioId: propuestaAceptada.especialistaId,
+        await this.notifications.notify(
+          propuestaAceptada.especialistaId,
+          {
             tipo: 'PEDIDO_CANCELADO',
             contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}"`,
-            leido: false,
+            pedidoId: id,
           },
-        });
+          userId,
+        );
       }
 
       return { estado: EstadoPedido.CANCELADO };
@@ -187,14 +192,15 @@ export class OrdersService {
       }),
     ]);
 
-    await this.prisma.notificacion.create({
-      data: {
-        usuarioId: pedido.clienteId,
+    await this.notifications.notify(
+      pedido.clienteId,
+      {
         tipo: 'PEDIDO_CANCELADO',
         contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}"`,
-        leido: false,
+        pedidoId: id,
       },
-    });
+      userId,
+    );
 
     return { estado: EstadoPedido.ABIERTO };
   }
