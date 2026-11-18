@@ -224,16 +224,7 @@ export class ChatService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const unreadCounts = await this.prisma.mensaje.groupBy({
-      by: ['chatId'],
-      where: {
-        chatId: { in: chats.map((c) => c.id) },
-        leido: false,
-        remitenteId: { not: userId },
-      },
-      _count: { _all: true },
-    });
-    const unreadByChat = new Map(unreadCounts.map((u) => [u.chatId, u._count._all]));
+    const unreadByChat = await this.countUnreadByChat(chats.map((c) => c.id), userId);
 
     return chats.map((chat) => ({
       id: chat.id,
@@ -246,8 +237,25 @@ export class ChatService {
     }));
   }
 
+  // Mensajes no leídos por chat, sin contar los que mandó el propio usuario.
+  private async countUnreadByChat(chatIds: string[], userId: string) {
+    const unreadCounts = await this.prisma.mensaje.groupBy({
+      by: ['chatId'],
+      where: {
+        chatId: { in: chatIds },
+        leido: false,
+        remitenteId: { not: userId },
+      },
+      _count: { _all: true },
+    });
+    return new Map(unreadCounts.map((u) => [u.chatId, u._count._all]));
+  }
+
+  // `mensajes` (último mensaje en un array) se mantiene por compatibilidad;
+  // `ultimoMensaje` y `mensajesNoLeidos` tienen la misma forma que en
+  // GET /chats/order/:orderId.
   async getUserChats(userId: string) {
-    return this.prisma.chat.findMany({
+    const chats = await this.prisma.chat.findMany({
       where: {
         OR: [{ clienteId: userId }, { especialistaId: userId }],
       },
@@ -272,5 +280,13 @@ export class ChatService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    const unreadByChat = await this.countUnreadByChat(chats.map((c) => c.id), userId);
+
+    return chats.map((chat) => ({
+      ...chat,
+      ultimoMensaje: chat.mensajes[0] ?? null,
+      mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
+    }));
   }
 }
