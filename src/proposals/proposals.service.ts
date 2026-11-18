@@ -16,6 +16,18 @@ const VERSION_HISTORY_SELECT = {
   select: { version: true, precio: true, mensaje: true, creadoEn: true },
 };
 
+// Forma de la propuesta que devuelven update(), updateEstado() y reactivar().
+const PROPUESTA_SELECT = {
+  id: true,
+  especialistaId: true,
+  pedidoId: true,
+  descripcion: true,
+  precioOferta: true,
+  estado: true,
+  version: true,
+  versionHistory: VERSION_HISTORY_SELECT,
+};
+
 @Injectable()
 export class ProposalsService {
   constructor(
@@ -208,17 +220,57 @@ export class ProposalsService {
 
     return this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
+      select: PROPUESTA_SELECT,
+    });
+  }
+
+  /**
+   * RETIRADA -> PENDIENTE sin cambios: no suma versión ni crea PropuestaVersion.
+   * La escritura es condicional (una sola operación) para no competir con un
+   * accept() o un cancel() simultáneo sobre el mismo pedido.
+   */
+  async reactivar(propuestaId: string, especialistaId: string) {
+    const { count } = await this.prisma.propuesta.updateMany({
+      where: {
+        id: propuestaId,
+        especialistaId,
+        estado: EstadoPropuesta.RETIRADA,
+        pedido: { estado: EstadoPedido.ABIERTO },
+      },
+      data: { estado: EstadoPropuesta.PENDIENTE },
+    });
+
+    const propuesta = await this.prisma.propuesta.findUnique({
+      where: { id: propuestaId },
       select: {
-        id: true,
-        especialistaId: true,
-        pedidoId: true,
-        descripcion: true,
-        precioOferta: true,
-        estado: true,
-        version: true,
-        versionHistory: VERSION_HISTORY_SELECT,
+        ...PROPUESTA_SELECT,
+        pedido: { select: { clienteId: true, titulo: true, estado: true } },
       },
     });
+
+    if (count === 0) {
+      if (!propuesta || propuesta.especialistaId !== especialistaId) {
+        throw new NotFoundException('Propuesta no encontrada');
+      }
+      if (propuesta.pedido.estado !== EstadoPedido.ABIERTO) {
+        throw new ConflictException('El pedido ya no está abierto');
+      }
+      throw new ConflictException('La propuesta no está retirada');
+    }
+
+    const { pedido, ...respuesta } = propuesta!;
+
+    await this.notifications.notify(
+      pedido.clienteId,
+      {
+        tipo: 'PROPUESTA_REACTIVADA',
+        contenido: `El especialista reactivó su propuesta para tu pedido "${pedido.titulo}".`,
+        pedidoId: respuesta.pedidoId,
+      },
+      especialistaId,
+    );
+
+    return respuesta;
   }
 
   private async updateEstado(
@@ -244,16 +296,7 @@ export class ProposalsService {
     const actualizada = await this.prisma.propuesta.update({
       where: { id: propuesta.id },
       data: { estado },
-      select: {
-        id: true,
-        especialistaId: true,
-        pedidoId: true,
-        descripcion: true,
-        precioOferta: true,
-        estado: true,
-        version: true,
-        versionHistory: VERSION_HISTORY_SELECT,
-      },
+      select: PROPUESTA_SELECT,
     });
 
     if (estado === EstadoPropuesta.RECHAZADA) {

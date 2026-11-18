@@ -55,6 +55,20 @@ export class ProposalsController {
     return this.proposalsService.accept(id, user.id);
   }
 
+  @Patch(':id/reactivar')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ESPECIALISTA)
+  @ApiOperation({
+    summary:
+      'Reactivar propuesta RETIRADA sin cambios (solo el ESPECIALISTA autor, pedido ABIERTO). No suma versión',
+  })
+  reactivar(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.proposalsService.reactivar(id, user.id);
+  }
+
   @Patch(':id')
   @UseGuards(RolesGuard)
   @Roles(Rol.ESPECIALISTA, Rol.CLIENTE)
