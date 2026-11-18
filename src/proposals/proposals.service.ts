@@ -169,7 +169,7 @@ export class ProposalsService {
   async update(propuestaId: string, userId: string, rol: Rol, dto: UpdateProposalDto) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
-      include: { pedido: { select: { clienteId: true, titulo: true } } },
+      include: { pedido: { select: { clienteId: true, titulo: true, estado: true } } },
     });
     if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
 
@@ -183,10 +183,17 @@ export class ProposalsService {
     if (propuesta.estado === EstadoPropuesta.RECHAZADA) {
       throw new ForbiddenException('No se puede editar una propuesta rechazada');
     }
+    if (propuesta.pedido.estado !== EstadoPedido.ABIERTO) {
+      throw new ConflictException('El pedido ya no está abierto');
+    }
 
     const newVersion = propuesta.version + 1;
     const versionPrecio = dto.precio ?? propuesta.precioOferta;
     const versionMensaje = dto.mensaje ?? propuesta.descripcion;
+    if (versionPrecio === propuesta.precioOferta && versionMensaje === propuesta.descripcion) {
+      throw new BadRequestException('La propuesta no tiene cambios');
+    }
+    const reactivada = propuesta.estado === EstadoPropuesta.RETIRADA;
 
     const updateData: {
       version: { increment: number };
@@ -196,7 +203,7 @@ export class ProposalsService {
     } = { version: { increment: 1 } };
     if (dto.precio !== undefined) updateData.precioOferta = dto.precio;
     if (dto.mensaje !== undefined) updateData.descripcion = dto.mensaje;
-    if (propuesta.estado === EstadoPropuesta.RETIRADA) updateData.estado = EstadoPropuesta.PENDIENTE;
+    if (reactivada) updateData.estado = EstadoPropuesta.PENDIENTE;
 
     await this.prisma.$transaction([
       this.prisma.propuesta.update({
@@ -210,11 +217,17 @@ export class ProposalsService {
 
     await this.notifications.notify(
       propuesta.pedido.clienteId,
-      {
-        tipo: 'PROPUESTA_ACTUALIZADA',
-        contenido: `El especialista actualizó su propuesta a v${newVersion} para tu pedido: ${propuesta.pedido.titulo}`,
-        pedidoId: propuesta.pedidoId,
-      },
+      reactivada
+        ? {
+            tipo: 'PROPUESTA_REACTIVADA',
+            contenido: `El especialista reactivó su propuesta (v${newVersion}) para tu pedido "${propuesta.pedido.titulo}".`,
+            pedidoId: propuesta.pedidoId,
+          }
+        : {
+            tipo: 'PROPUESTA_ACTUALIZADA',
+            contenido: `El especialista actualizó su propuesta a v${newVersion} para tu pedido: ${propuesta.pedido.titulo}`,
+            pedidoId: propuesta.pedidoId,
+          },
       userId,
     );
 
