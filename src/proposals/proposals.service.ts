@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
+import { calcularCupo, formatearFechaAR, VENTANA_CUPO_DIAS } from './cupo';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
@@ -49,6 +50,21 @@ export class ProposalsService {
     });
     if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
 
+    const cupo = await this.getCupo(especialistaId);
+    if (cupo.limite !== null && cupo.usadas >= cupo.limite) {
+      const fecha = cupo.proximaLiberacion ? formatearFechaAR(cupo.proximaLiberacion) : null;
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'LIMITE_PLAN_GRATUITO',
+        message:
+          `Llegaste al límite del plan gratuito: ${cupo.limite} propuestas nuevas cada ${VENTANA_CUPO_DIAS} días.` +
+          (fecha ? ` Tu próximo lugar se libera el ${fecha}.` : ''),
+        limite: cupo.limite,
+        usadas: cupo.usadas,
+        proximaLiberacion: cupo.proximaLiberacion?.toISOString() ?? null,
+      });
+    }
+
     const creada = await this.prisma.propuesta.create({
       data: {
         pedidoId: dto.orderId,
@@ -83,6 +99,10 @@ export class ProposalsService {
     );
 
     return creada;
+  }
+
+  private getCupo(especialistaId: string) {
+    return calcularCupo(this.prisma, especialistaId);
   }
 
   async findByOrder(orderId: string, userId: string, rol: Rol) {
