@@ -11,7 +11,7 @@ export interface CupoPropuestas {
   usadas: number;
   /** null para PREMIUM (sin límite). */
   limite: number | null;
-  /** Cuándo vence la propuesta más vieja de la ventana; null si hay lugar o es PREMIUM. */
+  /** Cuándo vuelve a poder enviar una propuesta; null si hay lugar o es PREMIUM. */
   proximaLiberacion: Date | null;
 }
 
@@ -46,13 +46,16 @@ export async function calcularCupo(
     return { plan, usadas, limite: LIMITE_PROPUESTAS_GRATUITO, proximaLiberacion: null };
   }
 
-  const masVieja = await prisma.propuesta.findFirst({
+  // Para volver a tener lugar tienen que vencer (usadas - limite + 1) propuestas:
+  // la que importa es la de la posición (usadas - limite) en orden de creación.
+  const queLibera = await prisma.propuesta.findFirst({
     where: enVentana,
     orderBy: { createdAt: 'asc' },
+    skip: usadas - LIMITE_PROPUESTAS_GRATUITO,
     select: { createdAt: true },
   });
-  const proximaLiberacion = masVieja
-    ? new Date(masVieja.createdAt.getTime() + VENTANA_MS)
+  const proximaLiberacion = queLibera
+    ? new Date(queLibera.createdAt.getTime() + VENTANA_MS)
     : null;
 
   return { plan, usadas, limite: LIMITE_PROPUESTAS_GRATUITO, proximaLiberacion };

@@ -14,9 +14,9 @@ function prismaFalso(plan: Plan | null, fechas: Date[]) {
     },
     propuesta: {
       count: jest.fn(({ where }) => Promise.resolve(enVentana(where).length)),
-      findFirst: jest.fn(({ where }) => {
-        const [primera] = enVentana(where);
-        return Promise.resolve(primera ? { createdAt: primera } : null);
+      findFirst: jest.fn(({ where, skip = 0 }) => {
+        const fecha = enVentana(where)[skip];
+        return Promise.resolve(fecha ? { createdAt: fecha } : null);
       }),
     },
   };
@@ -31,10 +31,18 @@ describe('calcularCupo', () => {
     expect(cupo).toEqual({ plan: Plan.GRATUITO, usadas: 2, limite: 5, proximaLiberacion: null });
   });
 
-  it('en el límite devuelve la liberación de la más vieja de la ventana + 30 días', async () => {
+  it('con usadas = limite se libera cuando vence la más vieja de la ventana', async () => {
     const fechas = [haceDias(40), haceDias(14), haceDias(10), haceDias(5), haceDias(3), haceDias(1)];
     const cupo = await calcularCupo(prismaFalso(Plan.GRATUITO, fechas) as never, 'esp', AHORA);
     expect(cupo.usadas).toBe(LIMITE_PROPUESTAS_GRATUITO);
+    expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(14).getTime() + 30 * DIA));
+  });
+
+  it('con usadas > limite se libera cuando vence la de la posición usadas - limite', async () => {
+    // 8 en la ventana: tienen que vencer 4 para bajar a 4 usadas, así que cuenta la 4ª más vieja.
+    const fechas = [45, 20, 18, 16, 14, 10, 6, 3, 1].map(haceDias); // la de 45 queda afuera
+    const cupo = await calcularCupo(prismaFalso(Plan.GRATUITO, fechas) as never, 'esp', AHORA);
+    expect(cupo.usadas).toBe(8);
     expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(14).getTime() + 30 * DIA));
   });
 
@@ -44,7 +52,8 @@ describe('calcularCupo', () => {
     expect(cupo.plan).toBe(Plan.GRATUITO);
     expect(cupo.limite).toBe(5);
     expect(cupo.usadas).toBe(6);
-    expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(6).getTime() + 30 * DIA));
+    // 6 usadas: tienen que vencer 2, la segunda más vieja es la de hace 5 días.
+    expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(5).getTime() + 30 * DIA));
   });
 
   it('PREMIUM no tiene límite ni próxima liberación', async () => {
