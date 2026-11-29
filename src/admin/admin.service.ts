@@ -1,9 +1,10 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Rol } from '@prisma/client';
+import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -32,5 +33,23 @@ export class AdminService {
       throw new ForbiddenException('No se puede eliminar un administrador');
     await this.prisma.usuario.delete({ where: { id } });
     return { message: 'Usuario eliminado' };
+  }
+
+  async updatePlan(id: string, plan: Plan) {
+    const user = await this.prisma.usuario.findUnique({
+      where: { id },
+      select: { rol: true },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+    if (user.rol !== Rol.ESPECIALISTA)
+      throw new BadRequestException('Solo los especialistas tienen plan');
+
+    const perfil = await this.prisma.perfilEspecialista.upsert({
+      where: { usuarioId: id },
+      create: { usuarioId: id, plan },
+      update: { plan },
+      select: { usuarioId: true, plan: true },
+    });
+    return { id: perfil.usuarioId, plan: perfil.plan };
   }
 }
