@@ -27,6 +27,11 @@ enum EstadoPropuesta {
   RETIRADA
 }
 
+enum Plan {
+  GRATUITO
+  PREMIUM
+}
+
 enum EstadoReclamo {
   ABIERTO
   RESUELTO
@@ -72,6 +77,7 @@ model PerfilEspecialista {
   precioBase    Float?
   ratingPromedio Float   @default(0)
   docVerificado Boolean @default(false)
+  plan          Plan    @default(GRATUITO)
 
   usuario    Usuario                @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
   categorias EspecialistaCategoria[]
