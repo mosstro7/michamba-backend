@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
 
 @Injectable()
@@ -21,13 +22,17 @@ export class UsersService {
         perfil: { select: { descripcion: true, especialidad: true, experiencia: true } },
       },
     });
-    return {
+    const respuesta = {
       ...usuario,
       descripcion: usuario?.perfil?.descripcion ?? null,
       especialidad: usuario?.perfil?.especialidad ?? null,
       experiencia: usuario?.perfil?.experiencia ?? null,
       perfil: undefined,
     };
+    if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
+
+    const { plan, usadas, limite, proximaLiberacion } = await calcularCupo(this.prisma, userId);
+    return { ...respuesta, plan, cupo: { usadas, limite, proximaLiberacion } };
   }
 
   async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
