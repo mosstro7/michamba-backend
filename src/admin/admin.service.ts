@@ -11,17 +11,23 @@ import { PrismaService } from '../prisma/prisma.service';
 export class AdminService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAllUsuarios() {
-    return this.prisma.usuario.findMany({
+  async findAllUsuarios() {
+    const usuarios = await this.prisma.usuario.findMany({
       select: {
         id: true,
         nombre: true,
         email: true,
         rol: true,
         createdAt: true,
+        perfil: { select: { plan: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
+    // Sin fila de PerfilEspecialista = GRATUITO, mismo criterio que calcularCupo.
+    return usuarios.map(({ perfil, ...u }) => ({
+      ...u,
+      plan: u.rol === Rol.ESPECIALISTA ? (perfil?.plan ?? Plan.GRATUITO) : null,
+    }));
   }
 
   async deleteUsuario(id: string, requesterId: string) {
