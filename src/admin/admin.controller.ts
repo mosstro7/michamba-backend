@@ -1,8 +1,10 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   Param,
+  Patch,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -12,6 +14,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminService } from './admin.service';
+import { UpdatePlanDto } from './dto/update-plan.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -25,6 +28,12 @@ export class AdminController {
   @ApiOperation({ summary: 'Listar todos los usuarios' })
   findAll() {
     return this.adminService.findAllUsuarios();
+  }
+
+  @Patch('usuarios/:id/plan')
+  @ApiOperation({ summary: 'Cambiar el plan de un especialista' })
+  updatePlan(@Param('id') id: string, @Body() dto: UpdatePlanDto) {
+    return this.adminService.updatePlan(id, dto.plan);
   }
 
   @Delete('usuarios/:id')
