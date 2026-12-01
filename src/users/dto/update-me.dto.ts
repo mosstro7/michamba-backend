@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
+import { ArrayUnique, IsArray, IsOptional, IsString } from 'class-validator';
 
 export class UpdateMeDto {
   @ApiPropertyOptional()
@@ -26,4 +26,15 @@ export class UpdateMeDto {
   @IsString()
   @IsOptional()
   experiencia?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Oficios del especialista (ids de Categoria). Reemplaza la lista completa; [] la deja vacía. Solo ESPECIALISTA.',
+  })
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  @IsOptional()
+  categoriaIds?: string[];
 }

@@ -20,7 +20,10 @@ export class UsersController {
   }
 
   @Patch('me')
-  @ApiOperation({ summary: 'Actualizar perfil propio (telefono, barrio, descripcion, especialidad, experiencia)' })
+  @ApiOperation({
+    summary:
+      'Actualizar perfil propio (telefono, barrio, descripcion, especialidad, experiencia, categoriaIds). Devuelve lo mismo que GET /usuarios/me',
+  })
   updateMe(
     @Body() dto: UpdateMeDto,
     @CurrentUser() user: { id: string; rol: Rol },
