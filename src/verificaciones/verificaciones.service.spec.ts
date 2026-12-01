@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { EstadoVerificacion, TipoAdjunto } from '@prisma/client';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { VerificacionesService } from './verificaciones.service';
 
@@ -19,9 +20,22 @@ const crear = () => {
       create: jest.fn().mockResolvedValue({ id: 'a1' }),
       findFirst: jest.fn(),
       findMany: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue({ id: 'a1' }),
+      update: jest.fn().mockResolvedValue({
+        id: 'a1',
+        tipo: 'DNI',
+        usuarioId: 'esp1',
+        usuario: { nombre: 'Esp', apellido: 'Uno' },
+      }),
       delete: jest.fn(),
     },
+    perfilEspecialista: { upsert: jest.fn() },
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation(
+    (cb: (tx: typeof prisma) => Promise<unknown>) => cb(prisma),
+  );
+  const notifications = { notify: jest.fn().mockResolvedValue(undefined) };
   const cloudinary = {
     uploadBuffer: jest.fn().mockResolvedValue({
       public_id: 'michamba/verificaciones/u1/abc',
@@ -37,9 +51,126 @@ const crear = () => {
   const service = new VerificacionesService(
     prisma as unknown as PrismaService,
     cloudinary as unknown as CloudinaryService,
+    notifications as unknown as NotificationsService,
   );
-  return { prisma, cloudinary, service };
+  return { prisma, cloudinary, notifications, service };
 };
+
+describe('VerificacionesService (revisión del admin)', () => {
+  it('aprobar: guarda revisor y fecha, docVerificado true y notifica', async () => {
+    const { prisma, notifications, service } = crear();
+    prisma.adjuntoVerificacion.count.mockResolvedValue(1);
+
+    const res = await service.revisar('admin1', 'a1', {
+      estado: EstadoVerificacion.APROBADO,
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.adjuntoVerificacion.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'a1' },
+        data: expect.objectContaining({
+          estado: 'APROBADO',
+          motivoRechazo: null,
+          revisadoPorId: 'admin1',
+          revisadoEn: expect.any(Date) as Date,
+        }) as object,
+      }),
+    );
+    expect(prisma.adjuntoVerificacion.count).toHaveBeenCalledWith({
+      where: { usuarioId: 'esp1', estado: 'APROBADO' },
+    });
+    expect(prisma.perfilEspecialista.upsert).toHaveBeenCalledWith({
+      where: { usuarioId: 'esp1' },
+      create: { usuarioId: 'esp1', docVerificado: true },
+      update: { docVerificado: true },
+    });
+    expect(notifications.notify).toHaveBeenCalledWith(
+      'esp1',
+      { tipo: 'VERIFICACION_REVISADA', contenido: 'Tu DNI fue aprobado.' },
+      'admin1',
+    );
+    expect(res).toMatchObject({
+      especialistaId: 'esp1',
+      nombre: 'Esp',
+      docVerificado: true,
+    });
+  });
+
+  it('rechazar el único aprobado recalcula docVerificado a false', async () => {
+    const { prisma, notifications, service } = crear();
+    prisma.adjuntoVerificacion.count.mockResolvedValue(0);
+
+    await service.revisar('admin1', 'a1', {
+      estado: EstadoVerificacion.RECHAZADO,
+      motivo: '  foto borrosa ',
+    });
+
+    expect(prisma.adjuntoVerificacion.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          estado: 'RECHAZADO',
+          motivoRechazo: 'foto borrosa',
+        }) as object,
+      }),
+    );
+    expect(prisma.perfilEspecialista.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { docVerificado: false } }),
+    );
+    expect(notifications.notify).toHaveBeenCalledWith(
+      'esp1',
+      {
+        tipo: 'VERIFICACION_REVISADA',
+        contenido: 'Tu DNI fue rechazado: foto borrosa',
+      },
+      'admin1',
+    );
+  });
+
+  it.each([undefined, '', '   '])(
+    'rechazar sin motivo (%p) -> 400 sin tocar nada',
+    async (motivo) => {
+      const { prisma, notifications, service } = crear();
+      await expect(
+        service.revisar('admin1', 'a1', {
+          estado: EstadoVerificacion.RECHAZADO,
+          motivo,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(notifications.notify).not.toHaveBeenCalled();
+    },
+  );
+
+  it('revisar uno inexistente -> 404', async () => {
+    const { prisma, service } = crear();
+    prisma.adjuntoVerificacion.findUnique.mockResolvedValue(null);
+    await expect(
+      service.revisar('admin1', 'x', { estado: EstadoVerificacion.APROBADO }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('listarAdmin usa PENDIENTE por defecto y aplana especialistaId', async () => {
+    const { prisma, service } = crear();
+    prisma.adjuntoVerificacion.findMany.mockResolvedValue([
+      {
+        id: 'a1',
+        usuarioId: 'esp1',
+        usuario: { nombre: 'Esp', apellido: 'Uno' },
+      },
+    ]);
+
+    const res = await service.listarAdmin();
+
+    expect(prisma.adjuntoVerificacion.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { estado: 'PENDIENTE' } }),
+    );
+    expect(res).toEqual([
+      { id: 'a1', especialistaId: 'esp1', nombre: 'Esp', apellido: 'Uno' },
+    ]);
+  });
+});
 
 const pdf = () => ({
   buffer: PDF,

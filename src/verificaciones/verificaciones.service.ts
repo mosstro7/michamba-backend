@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -12,7 +13,9 @@ import {
   validarArchivo,
 } from '../common/archivos';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RevisarVerificacionDto } from './dto/admin-verificaciones.dto';
 
 export const ADJUNTO_MAX_BYTES = 10 * MB;
 export const ADJUNTO_FORMATOS = ['jpg', 'png', 'webp', 'pdf'] as const;
@@ -36,6 +39,33 @@ export const ADJUNTO_SELECT = {
   createdAt: true,
 } satisfies Prisma.AdjuntoVerificacionSelect;
 
+// Lo que ve el admin: lo mismo más la revisión y el especialista con id plano.
+const ADJUNTO_ADMIN_SELECT = {
+  ...ADJUNTO_SELECT,
+  usuarioId: true,
+  revisadoPorId: true,
+  revisadoEn: true,
+  usuario: { select: { nombre: true, apellido: true } },
+} satisfies Prisma.AdjuntoVerificacionSelect;
+
+type AdjuntoAdmin = Prisma.AdjuntoVerificacionGetPayload<{
+  select: typeof ADJUNTO_ADMIN_SELECT;
+}>;
+
+const aVistaAdmin = ({ usuarioId, usuario, ...resto }: AdjuntoAdmin) => ({
+  ...resto,
+  especialistaId: usuarioId,
+  nombre: usuario.nombre,
+  apellido: usuario.apellido,
+});
+
+const NOMBRE_TIPO: Record<TipoAdjunto, string> = {
+  DNI: 'DNI',
+  MATRICULA: 'matrícula',
+  CERTIFICADO: 'certificado',
+  OTRO: 'documento',
+};
+
 // Los adjuntos son `authenticated`: sin firma no se pueden abrir.
 const OPCIONES_RECURSO = {
   type: 'authenticated',
@@ -49,7 +79,97 @@ export class VerificacionesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  // ---------------------------------------------------------------- admin
+
+  async listarAdmin(estado: EstadoVerificacion = EstadoVerificacion.PENDIENTE) {
+    const filas = await this.prisma.adjuntoVerificacion.findMany({
+      where: { estado },
+      select: ADJUNTO_ADMIN_SELECT,
+      // Pendientes: el más viejo primero (cola de revisión).
+      orderBy: { createdAt: 'asc' },
+    });
+    return filas.map(aVistaAdmin);
+  }
+
+  async urlAdmin(id: string) {
+    const adjunto = await this.prisma.adjuntoVerificacion.findUnique({
+      where: { id },
+      select: { publicId: true, formato: true },
+    });
+    if (!adjunto) throw new NotFoundException('Documento no encontrado');
+    return this.cloudinary.urlFirmada(
+      adjunto.publicId,
+      adjunto.formato,
+      URL_FIRMADA_SEG,
+    );
+  }
+
+  /**
+   * Aprueba o rechaza un adjunto. En la misma transacción recalcula
+   * PerfilEspecialista.docVerificado (true si queda al menos un APROBADO).
+   * La notificación va después, fuera de la transacción.
+   */
+  async revisar(adminId: string, id: string, dto: RevisarVerificacionDto) {
+    const motivo = dto.motivo?.trim() || null;
+    if (dto.estado === EstadoVerificacion.RECHAZADO && !motivo) {
+      throw new BadRequestException('El motivo es obligatorio para rechazar');
+    }
+
+    const existe = await this.prisma.adjuntoVerificacion.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!existe) throw new NotFoundException('Documento no encontrado');
+
+    const { adjunto, docVerificado } = await this.prisma.$transaction(
+      async (tx) => {
+        const adjunto = await tx.adjuntoVerificacion.update({
+          where: { id },
+          data: {
+            estado: dto.estado,
+            motivoRechazo:
+              dto.estado === EstadoVerificacion.RECHAZADO ? motivo : null,
+            revisadoPorId: adminId,
+            revisadoEn: new Date(),
+          },
+          select: ADJUNTO_ADMIN_SELECT,
+        });
+        const aprobados = await tx.adjuntoVerificacion.count({
+          where: {
+            usuarioId: adjunto.usuarioId,
+            estado: EstadoVerificacion.APROBADO,
+          },
+        });
+        const docVerificado = aprobados > 0;
+        await tx.perfilEspecialista.upsert({
+          where: { usuarioId: adjunto.usuarioId },
+          create: { usuarioId: adjunto.usuarioId, docVerificado },
+          update: { docVerificado },
+        });
+        return { adjunto, docVerificado };
+      },
+    );
+
+    const tipo = NOMBRE_TIPO[adjunto.tipo];
+    await this.notifications.notify(
+      adjunto.usuarioId,
+      {
+        tipo: 'VERIFICACION_REVISADA',
+        contenido:
+          dto.estado === EstadoVerificacion.APROBADO
+            ? `Tu ${tipo} fue aprobado.`
+            : `Tu ${tipo} fue rechazado: ${motivo}`,
+      },
+      adminId,
+    );
+
+    return { ...aVistaAdmin(adjunto), docVerificado };
+  }
+
+  // ---------------------------------------------------------- especialista
 
   async subir(
     usuarioId: string,
