@@ -1,8 +1,20 @@
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { v2 as cloudinary, UploadApiOptions, UploadApiResponse } from 'cloudinary';
+import {
+  v2 as cloudinary,
+  UploadApiOptions,
+  UploadApiResponse,
+} from 'cloudinary';
 
-const VARIABLES = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'] as const;
+const VARIABLES = [
+  'CLOUDINARY_CLOUD_NAME',
+  'CLOUDINARY_API_KEY',
+  'CLOUDINARY_API_SECRET',
+] as const;
 
 export type DestroyOptions = {
   resource_type?: 'image' | 'raw' | 'video';
@@ -18,7 +30,9 @@ export class CloudinaryService {
     const faltantes = VARIABLES.filter((v) => !config.get<string>(v));
     if (faltantes.length > 0) {
       // Solo los nombres, nunca los valores.
-      throw new Error(`Faltan variables de entorno de Cloudinary: ${faltantes.join(', ')}`);
+      throw new Error(
+        `Faltan variables de entorno de Cloudinary: ${faltantes.join(', ')}`,
+      );
     }
     cloudinary.config({
       cloud_name: config.get<string>('CLOUDINARY_CLOUD_NAME'),
@@ -29,22 +43,39 @@ export class CloudinaryService {
   }
 
   /** Sube un archivo en memoria con upload_stream. */
-  uploadBuffer(buffer: Buffer, opciones: UploadApiOptions): Promise<UploadApiResponse> {
+  uploadBuffer(
+    buffer: Buffer,
+    opciones: UploadApiOptions,
+  ): Promise<UploadApiResponse> {
     return new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(opciones, (error, resultado) => {
-        if (error || !resultado) {
-          this.logger.error(`Fallo la subida a Cloudinary: ${error?.message ?? 'sin respuesta'}`);
-          return reject(new InternalServerErrorException('No se pudo subir el archivo'));
-        }
-        resolve(resultado);
-      });
+      const stream = cloudinary.uploader.upload_stream(
+        opciones,
+        (error, resultado) => {
+          if (error || !resultado) {
+            this.logger.error(
+              `Fallo la subida a Cloudinary: ${error?.message ?? 'sin respuesta'}`,
+            );
+            return reject(
+              new InternalServerErrorException('No se pudo subir el archivo'),
+            );
+          }
+          resolve(resultado);
+        },
+      );
       stream.end(buffer);
     });
   }
 
   /** Borra un recurso. Devuelve true si Cloudinary lo borró o ya no existía. */
-  async destroy(publicId: string, opciones: DestroyOptions = {}): Promise<boolean> {
-    const { result } = await cloudinary.uploader.destroy(publicId, { invalidate: true, ...opciones });
+  async destroy(
+    publicId: string,
+    opciones: DestroyOptions = {},
+  ): Promise<boolean> {
+    // El SDK tipa la respuesta de destroy como any.
+    const { result } = (await cloudinary.uploader.destroy(publicId, {
+      invalidate: true,
+      ...opciones,
+    })) as { result?: string };
     if (result !== 'ok' && result !== 'not found') {
       this.logger.warn(`destroy de ${publicId} devolvio "${result}"`);
       return false;
@@ -56,7 +87,11 @@ export class CloudinaryService {
    * URL de descarga firmada y con vencimiento para un recurso `authenticated`.
    * Los PDF se suben como resource_type 'image' (decisión G-03).
    */
-  urlFirmada(publicId: string, formato: string, expiraEnSeg: number): { url: string; expiraEn: Date } {
+  urlFirmada(
+    publicId: string,
+    formato: string,
+    expiraEnSeg: number,
+  ): { url: string; expiraEn: Date } {
     const expiresAt = Math.floor(Date.now() / 1000) + expiraEnSeg;
     const url = cloudinary.utils.private_download_url(publicId, formato, {
       resource_type: 'image',
