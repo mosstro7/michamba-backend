@@ -12,6 +12,12 @@ const CATEGORIAS = [
   'Mudanzas',
   'Computación',
   'Carpintería',
+  'Gas',
+  'Albañilería',
+  'Cerrajería',
+  'Aire acondicionado',
+  'Herrería',
+  'Techos e impermeabilización',
 ];
 
 async function main() {

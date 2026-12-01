@@ -37,6 +37,19 @@ enum EstadoReclamo {
   RESUELTO
 }
 
+enum TipoAdjunto {
+  DNI
+  MATRICULA
+  CERTIFICADO
+  OTRO
+}
+
+enum EstadoVerificacion {
+  PENDIENTE
+  APROBADO
+  RECHAZADO
+}
+
 model Usuario {
   id           String   @id @default(cuid())
   nombre       String
@@ -48,6 +61,8 @@ model Usuario {
   rol          Rol      @default(CLIENTE)
   verificado   Boolean  @default(false)
   activo       Boolean  @default(true)
+  fotoUrl      String?
+  fotoPublicId String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -64,6 +79,7 @@ model Usuario {
   reportes        Reporte[]
   calificacionesComoCliente      Calificacion[] @relation("CalificacionesComoCliente")
   calificacionesComoEspecialista Calificacion[] @relation("CalificacionesComoEspecialista")
+  adjuntosVerificacion           AdjuntoVerificacion[]
 
   @@map("usuarios")
 }
@@ -267,4 +283,26 @@ model Reclamo {
   cliente Usuario @relation(fields: [clienteId], references: [id])
 
   @@map("reclamos")
+}
+
+model AdjuntoVerificacion {
+  id             String             @id @default(cuid())
+  usuarioId      String
+  tipo           TipoAdjunto
+  publicId       String             @unique
+  resourceType   String
+  formato        String
+  bytes          Int
+  nombreOriginal String?
+  estado         EstadoVerificacion @default(PENDIENTE)
+  motivoRechazo  String?
+  revisadoPorId  String?
+  revisadoEn     DateTime?
+  createdAt      DateTime           @default(now())
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId])
+  @@index([estado])
+  @@map("adjuntos_verificacion")
 }
