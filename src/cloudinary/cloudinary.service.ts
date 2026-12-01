@@ -84,6 +84,21 @@ export class CloudinaryService {
   }
 
   /**
+   * URL pública de una imagen `upload`, con f_auto,q_auto y la versión en la ruta
+   * (así una foto reemplazada no queda cacheada en el navegador ni en el Service Worker).
+   */
+  urlImagen(publicId: string, version: number): string {
+    return cloudinary.url(publicId, {
+      secure: true,
+      version,
+      type: 'upload',
+      resource_type: 'image',
+      fetch_format: 'auto',
+      quality: 'auto',
+    });
+  }
+
+  /**
    * URL de descarga firmada y con vencimiento para un recurso `authenticated`.
    * Los PDF se suben como resource_type 'image' (decisión G-03).
    */

@@ -5,9 +5,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, Rol } from '@prisma/client';
+import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
+
+export const FOTO_MAX_BYTES = 5 * MB;
+export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
+const carpetaFoto = (usuarioId: string) => `michamba/fotos/${usuarioId}`;
 
 // Campos del perfil del especialista que se exponen; los oficios salen como { id, nombre } ordenados por nombre.
 const PERFIL_SELECT = {
@@ -36,7 +42,56 @@ const datosDeEspecialista = (
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cloudinary: CloudinaryService,
+  ) {}
+
+  /**
+   * Sube (o reemplaza) la foto de perfil. public_id fijo por usuario con overwrite,
+   * así una foto nueva pisa la anterior y no quedan huérfanas.
+   */
+  async subirFoto(userId: string, archivo: ArchivoSubido | undefined) {
+    validarArchivo(archivo, FOTO_FORMATOS, FOTO_MAX_BYTES);
+
+    const subida = await this.cloudinary.uploadBuffer(archivo!.buffer, {
+      public_id: carpetaFoto(userId),
+      overwrite: true,
+      invalidate: true,
+      type: 'upload',
+      resource_type: 'image',
+      transformation: [
+        { crop: 'fill', gravity: 'face', width: 400, height: 400 },
+      ],
+    });
+
+    await this.prisma.usuario.update({
+      where: { id: userId },
+      data: {
+        fotoUrl: this.cloudinary.urlImagen(subida.public_id, subida.version),
+        fotoPublicId: subida.public_id,
+      },
+    });
+    return this.getMe(userId);
+  }
+
+  async borrarFoto(userId: string) {
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: userId },
+      select: { fotoPublicId: true },
+    });
+    if (usuario?.fotoPublicId) {
+      await this.cloudinary.destroy(usuario.fotoPublicId, {
+        type: 'upload',
+        resource_type: 'image',
+      });
+      await this.prisma.usuario.update({
+        where: { id: userId },
+        data: { fotoUrl: null, fotoPublicId: null },
+      });
+    }
+    return this.getMe(userId);
+  }
 
   async getMe(userId: string) {
     const usuario = await this.prisma.usuario.findUnique({

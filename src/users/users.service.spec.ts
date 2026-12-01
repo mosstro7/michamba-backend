@@ -1,7 +1,119 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  PayloadTooLargeException,
+} from '@nestjs/common';
 import { Rol } from '@prisma/client';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from './users.service';
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+
+describe('UsersService foto de perfil', () => {
+  const crear = () => {
+    const prisma = {
+      usuario: {
+        update: jest.fn(),
+        findUnique: jest.fn(),
+      },
+    };
+    const cloudinary = {
+      uploadBuffer: jest
+        .fn()
+        .mockResolvedValue({ public_id: 'michamba/fotos/u1', version: 123 }),
+      urlImagen: jest.fn().mockReturnValue('https://res/f_auto,q_auto/v123/x'),
+      destroy: jest.fn().mockResolvedValue(true),
+    };
+    const service = new UsersService(
+      prisma as unknown as PrismaService,
+      cloudinary as unknown as CloudinaryService,
+    );
+    const getMeSpy = jest
+      .spyOn(service, 'getMe')
+      .mockResolvedValue({ id: 'u1' } as never);
+    return { prisma, cloudinary, service, getMeSpy };
+  };
+
+  it('sube con public_id fijo, overwrite y recorte, y guarda fotoUrl versionada', async () => {
+    const { prisma, cloudinary, service, getMeSpy } = crear();
+    const archivo = { buffer: PNG, mimetype: 'image/png', size: PNG.length };
+
+    await service.subirFoto('u1', archivo);
+
+    expect(cloudinary.uploadBuffer).toHaveBeenCalledWith(
+      PNG,
+      expect.objectContaining({
+        public_id: 'michamba/fotos/u1',
+        overwrite: true,
+        invalidate: true,
+        type: 'upload',
+        transformation: [
+          { crop: 'fill', gravity: 'face', width: 400, height: 400 },
+        ],
+      }),
+    );
+    expect(cloudinary.urlImagen).toHaveBeenCalledWith('michamba/fotos/u1', 123);
+    expect(prisma.usuario.update).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      data: {
+        fotoUrl: 'https://res/f_auto,q_auto/v123/x',
+        fotoPublicId: 'michamba/fotos/u1',
+      },
+    });
+    expect(getMeSpy).toHaveBeenCalledWith('u1');
+  });
+
+  it('rechaza un PDF como foto (400) sin subir nada', async () => {
+    const { cloudinary, service } = crear();
+    const pdf = Buffer.from('%PDF-1.4');
+    await expect(
+      service.subirFoto('u1', {
+        buffer: pdf,
+        mimetype: 'application/pdf',
+        size: pdf.length,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(cloudinary.uploadBuffer).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una foto de más de 5 MB (413)', async () => {
+    const { service } = crear();
+    await expect(
+      service.subirFoto('u1', {
+        buffer: PNG,
+        mimetype: 'image/png',
+        size: 5 * 1024 * 1024 + 1,
+      }),
+    ).rejects.toBeInstanceOf(PayloadTooLargeException);
+  });
+
+  it('borrar hace destroy y deja fotoUrl y fotoPublicId en null', async () => {
+    const { prisma, cloudinary, service } = crear();
+    prisma.usuario.findUnique.mockResolvedValue({
+      fotoPublicId: 'michamba/fotos/u1',
+    });
+
+    await service.borrarFoto('u1');
+
+    expect(cloudinary.destroy).toHaveBeenCalledWith('michamba/fotos/u1', {
+      type: 'upload',
+      resource_type: 'image',
+    });
+    expect(prisma.usuario.update).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      data: { fotoUrl: null, fotoPublicId: null },
+    });
+  });
+
+  it('borrar sin foto no llama a Cloudinary', async () => {
+    const { prisma, cloudinary, service } = crear();
+    prisma.usuario.findUnique.mockResolvedValue({ fotoPublicId: null });
+    await service.borrarFoto('u1');
+    expect(cloudinary.destroy).not.toHaveBeenCalled();
+    expect(prisma.usuario.update).not.toHaveBeenCalled();
+  });
+});
 
 const crearPrismaMock = () => {
   const tx = {
@@ -26,7 +138,10 @@ describe('UsersService.updateMe (oficios)', () => {
 
   beforeEach(() => {
     mock = crearPrismaMock();
-    service = new UsersService(mock.prisma as unknown as PrismaService);
+    service = new UsersService(
+      mock.prisma as unknown as PrismaService,
+      {} as CloudinaryService,
+    );
     getMeSpy = jest
       .spyOn(service, 'getMe')
       .mockResolvedValue({ id: 'u1' } as never);
