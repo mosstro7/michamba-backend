@@ -8,7 +8,9 @@ export class EspecialistasController {
   constructor(private readonly usersService: UsersService) {}
 
   @Get(':id/perfil')
-  @ApiOperation({ summary: 'Perfil público de especialista con calificaciones' })
+  @ApiOperation({
+    summary: 'Perfil público de especialista con calificaciones',
+  })
   getEspecialistaPerfil(@Param('id') id: string) {
     return this.usersService.getEspecialistaPerfil(id);
   }

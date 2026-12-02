@@ -1,12 +1,97 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Rol } from '@prisma/client';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, Rol } from '@prisma/client';
+import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
 
+export const FOTO_MAX_BYTES = 5 * MB;
+export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
+const carpetaFoto = (usuarioId: string) => `michamba/fotos/${usuarioId}`;
+
+// Campos del perfil del especialista que se exponen; los oficios salen como { id, nombre } ordenados por nombre.
+const PERFIL_SELECT = {
+  descripcion: true,
+  especialidad: true,
+  experiencia: true,
+  docVerificado: true,
+  categorias: {
+    select: { categoria: { select: { id: true, nombre: true } } },
+    orderBy: { categoria: { nombre: 'asc' } },
+  },
+} satisfies Prisma.PerfilEspecialistaSelect;
+
+type PerfilSeleccionado = Prisma.PerfilEspecialistaGetPayload<{
+  select: typeof PERFIL_SELECT;
+}>;
+
+const datosDeEspecialista = (
+  fotoUrl: string | null,
+  perfil: PerfilSeleccionado | null | undefined,
+) => ({
+  fotoUrl,
+  oficios: perfil?.categorias.map((c) => c.categoria) ?? [],
+  docVerificado: perfil?.docVerificado ?? false,
+});
+
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cloudinary: CloudinaryService,
+  ) {}
+
+  /**
+   * Sube (o reemplaza) la foto de perfil. public_id fijo por usuario con overwrite,
+   * así una foto nueva pisa la anterior y no quedan huérfanas.
+   */
+  async subirFoto(userId: string, archivo: ArchivoSubido | undefined) {
+    validarArchivo(archivo, FOTO_FORMATOS, FOTO_MAX_BYTES);
+
+    const subida = await this.cloudinary.uploadBuffer(archivo!.buffer, {
+      public_id: carpetaFoto(userId),
+      overwrite: true,
+      invalidate: true,
+      type: 'upload',
+      resource_type: 'image',
+      transformation: [
+        { crop: 'fill', gravity: 'face', width: 400, height: 400 },
+      ],
+    });
+
+    await this.prisma.usuario.update({
+      where: { id: userId },
+      data: {
+        fotoUrl: this.cloudinary.urlImagen(subida.public_id, subida.version),
+        fotoPublicId: subida.public_id,
+      },
+    });
+    return this.getMe(userId);
+  }
+
+  async borrarFoto(userId: string) {
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: userId },
+      select: { fotoPublicId: true },
+    });
+    if (usuario?.fotoPublicId) {
+      await this.cloudinary.destroy(usuario.fotoPublicId, {
+        type: 'upload',
+        resource_type: 'image',
+      });
+      await this.prisma.usuario.update({
+        where: { id: userId },
+        data: { fotoUrl: null, fotoPublicId: null },
+      });
+    }
+    return this.getMe(userId);
+  }
 
   async getMe(userId: string) {
     const usuario = await this.prisma.usuario.findUnique({
@@ -19,55 +104,109 @@ export class UsersService {
         telefono: true,
         barrio: true,
         rol: true,
-        perfil: { select: { descripcion: true, especialidad: true, experiencia: true } },
+        fotoUrl: true,
+        perfil: { select: PERFIL_SELECT },
       },
     });
+    const { fotoUrl, perfil, ...base } =
+      usuario ?? ({} as Partial<NonNullable<typeof usuario>>);
     const respuesta = {
-      ...usuario,
-      descripcion: usuario?.perfil?.descripcion ?? null,
-      especialidad: usuario?.perfil?.especialidad ?? null,
-      experiencia: usuario?.perfil?.experiencia ?? null,
-      perfil: undefined,
+      ...base,
+      descripcion: perfil?.descripcion ?? null,
+      especialidad: perfil?.especialidad ?? null,
+      experiencia: perfil?.experiencia ?? null,
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const { plan, usadas, limite, proximaLiberacion } = await calcularCupo(this.prisma, userId);
-    return { ...respuesta, plan, cupo: { usadas, limite, proximaLiberacion } };
+    const { plan, usadas, limite, proximaLiberacion } = await calcularCupo(
+      this.prisma,
+      userId,
+    );
+    return {
+      ...respuesta,
+      ...datosDeEspecialista(fotoUrl ?? null, perfil),
+      plan,
+      cupo: { usadas, limite, proximaLiberacion },
+    };
   }
 
   async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
-    const { telefono, barrio, descripcion, especialidad, experiencia } = dto;
+    const {
+      telefono,
+      barrio,
+      descripcion,
+      especialidad,
+      experiencia,
+      categoriaIds,
+    } = dto;
 
-    const usuario = await this.prisma.usuario.update({
-      where: { id: userId },
-      data: {
-        ...(telefono !== undefined && { telefono }),
-        ...(barrio !== undefined && { barrio }),
-      },
-      select: { id: true, nombre: true, apellido: true, email: true, barrio: true, rol: true },
-    });
-
-    if (
-      rol === Rol.ESPECIALISTA &&
-      (descripcion !== undefined || especialidad !== undefined || experiencia !== undefined)
-    ) {
-      await this.prisma.perfilEspecialista.upsert({
-        where: { usuarioId: userId },
-        create: {
-          usuarioId: userId,
-          ...(descripcion !== undefined && { descripcion }),
-          ...(especialidad !== undefined && { especialidad }),
-          ...(experiencia !== undefined && { experiencia }),
-        },
-        update: {
-          ...(descripcion !== undefined && { descripcion }),
-          ...(especialidad !== undefined && { especialidad }),
-          ...(experiencia !== undefined && { experiencia }),
-        },
-      });
+    if (categoriaIds !== undefined && rol !== Rol.ESPECIALISTA) {
+      throw new ForbiddenException('Solo un especialista puede cargar oficios');
     }
 
-    return usuario;
+    const tocaPerfil =
+      rol === Rol.ESPECIALISTA &&
+      (descripcion !== undefined ||
+        especialidad !== undefined ||
+        experiencia !== undefined ||
+        categoriaIds !== undefined);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (categoriaIds !== undefined && categoriaIds.length > 0) {
+        const existentes = await tx.categoria.findMany({
+          where: { id: { in: categoriaIds } },
+          select: { id: true },
+        });
+        const encontrados = new Set(existentes.map((c) => c.id));
+        const faltantes = categoriaIds.filter((id) => !encontrados.has(id));
+        if (faltantes.length > 0) {
+          throw new BadRequestException(
+            `Categoría inexistente: ${faltantes.join(', ')}`,
+          );
+        }
+      }
+
+      if (telefono !== undefined || barrio !== undefined) {
+        await tx.usuario.update({
+          where: { id: userId },
+          data: {
+            ...(telefono !== undefined && { telefono }),
+            ...(barrio !== undefined && { barrio }),
+          },
+        });
+      }
+
+      if (!tocaPerfil) return;
+
+      const camposPerfil = {
+        ...(descripcion !== undefined && { descripcion }),
+        ...(especialidad !== undefined && { especialidad }),
+        ...(experiencia !== undefined && { experiencia }),
+      };
+      const perfil = await tx.perfilEspecialista.upsert({
+        where: { usuarioId: userId },
+        create: { usuarioId: userId, ...camposPerfil },
+        update: camposPerfil,
+        select: { id: true },
+      });
+
+      if (categoriaIds !== undefined) {
+        // Reemplazo: la lista enviada pasa a ser la lista completa de oficios.
+        await tx.especialistaCategoria.deleteMany({
+          where: { especialistaId: perfil.id },
+        });
+        if (categoriaIds.length > 0) {
+          await tx.especialistaCategoria.createMany({
+            data: categoriaIds.map((categoriaId) => ({
+              especialistaId: perfil.id,
+              categoriaId,
+            })),
+          });
+        }
+      }
+    });
+
+    return this.getMe(userId);
   }
 
   async getEspecialistaPerfil(id: string) {
@@ -78,7 +217,8 @@ export class UsersService {
         nombre: true,
         apellido: true,
         rol: true,
-        perfil: { select: { descripcion: true, especialidad: true, experiencia: true } },
+        fotoUrl: true,
+        perfil: { select: PERFIL_SELECT },
       },
     });
     if (!usuario || usuario.rol !== Rol.ESPECIALISTA) {
@@ -99,7 +239,8 @@ export class UsersService {
     const totalTrabajos = calificaciones.length;
     const promedioPuntuacion =
       totalTrabajos > 0
-        ? calificaciones.reduce((sum, c) => sum + c.puntuacion, 0) / totalTrabajos
+        ? calificaciones.reduce((sum, c) => sum + c.puntuacion, 0) /
+          totalTrabajos
         : null;
 
     return {
@@ -109,8 +250,12 @@ export class UsersService {
       descripcion: usuario.perfil?.descripcion ?? null,
       especialidad: usuario.perfil?.especialidad ?? null,
       experiencia: usuario.perfil?.experiencia ?? null,
+      ...datosDeEspecialista(usuario.fotoUrl, usuario.perfil),
       totalTrabajosFinalizados: totalTrabajos,
-      promedioPuntuacion: promedioPuntuacion !== null ? Math.round(promedioPuntuacion * 10) / 10 : null,
+      promedioPuntuacion:
+        promedioPuntuacion !== null
+          ? Math.round(promedioPuntuacion * 10) / 10
+          : null,
       calificaciones: calificaciones.map((c) => ({
         puntuacion: c.puntuacion,
         comentario: c.comentario,

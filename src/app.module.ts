@@ -15,12 +15,15 @@ import { CategoriesModule } from './categories/categories.module';
 import { FilesModule } from './files/files.module';
 import { ReportsModule } from './reports/reports.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { CloudinaryModule } from './cloudinary/cloudinary.module';
+import { VerificacionesModule } from './verificaciones/verificaciones.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 10 }]),
     PrismaModule,
+    CloudinaryModule,
     RealtimeModule,
     AuthModule,
     UsersModule,
@@ -32,6 +35,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     CategoriesModule,
     FilesModule,
     ReportsModule,
+    VerificacionesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
