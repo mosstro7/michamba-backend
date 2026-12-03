@@ -23,7 +23,11 @@ describe('reputacion', () => {
 
   it('especialistas: una sola consulta con ids únicos, solo CLIENTE_A_ESPECIALISTA', async () => {
     const { prisma, groupBy } = crearPrisma([
-      { especialistaId: 'e1', _avg: { puntuacion: 4.333 }, _count: { _all: 3 } },
+      {
+        especialistaId: 'e1',
+        _avg: { puntuacion: 4.333 },
+        _count: { _all: 3 },
+      },
     ]);
 
     const r = await reputacionDeEspecialistas(prisma, ['e1', 'e2', 'e1']);
