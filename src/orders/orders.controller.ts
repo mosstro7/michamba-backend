@@ -55,9 +55,15 @@ export class OrdersController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Ver detalle de un pedido' })
-  findOne(@Param('id') id: string) {
-    return this.ordersService.findOne(id);
+  @ApiOperation({
+    summary:
+      'Ver detalle de un pedido. CLIENTE dueño y ADMIN: todas las propuestas. ESPECIALISTA: solo la suya. CLIENTE que no es dueño: 403',
+  })
+  findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; rol: Rol },
+  ) {
+    return this.ordersService.findOne(id, user.id, user.rol);
   }
 
   @Patch(':id/finalizar')

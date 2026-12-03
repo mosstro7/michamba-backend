@@ -143,13 +143,20 @@ export class OrdersService {
     });
   }
 
-  async findOne(id: string) {
+  /**
+   * Privacidad: el ADMIN y el CLIENTE dueño ven todas las propuestas; un
+   * ESPECIALISTA ve el pedido y solo su propia propuesta (si tiene); un
+   * CLIENTE que no es el dueño recibe 403, igual que en GET /proposals?orderId=.
+   * 403 y no 404 porque los pedidos ABIERTO ya se listan en GET /orders.
+   */
+  async findOne(id: string, userId: string, rol: Rol) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id },
       include: {
         categoria: { select: { id: true, nombre: true } },
         cliente: { select: USUARIO_PUBLICO_SELECT },
         propuestas: {
+          ...(rol === Rol.ESPECIALISTA && { where: { especialistaId: userId } }),
           select: {
             id: true,
             especialistaId: true,
@@ -169,6 +176,9 @@ export class OrdersService {
       },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (rol === Rol.CLIENTE && pedido.clienteId !== userId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
     return {
       ...pedido,
       propuestas: pedido.propuestas.map((p) => ({

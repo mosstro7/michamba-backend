@@ -1,4 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Rol } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from './orders.service';
@@ -137,5 +138,62 @@ describe('OrdersService.feed', () => {
       select: { id: true },
       take: 1,
     });
+  });
+});
+
+describe('OrdersService.findOne: privacidad', () => {
+  const PEDIDO = {
+    id: 'ped1',
+    clienteId: 'cli1',
+    propuestas: [
+      {
+        id: 'prop1',
+        especialistaId: 'esp1',
+        especialista: { id: 'esp1', perfil: null },
+      },
+    ],
+  };
+
+  const opcionesDePropuestas = (prisma: ReturnType<typeof crear>['prisma']) =>
+    prisma.pedido.findUnique.mock.calls[0][0].include.propuestas;
+
+  it('el CLIENTE dueño ve todas las propuestas, con oficios aplanados', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    const r = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
+
+    expect(opcionesDePropuestas(prisma).where).toBeUndefined();
+    expect(r.propuestas[0].especialista).toEqual({ id: 'esp1', oficios: [] });
+  });
+
+  it('un CLIENTE que no es el dueño recibe 403', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    await expect(
+      service.findOne('ped1', 'cli2', Rol.CLIENTE),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('un ESPECIALISTA solo trae su propia propuesta', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue({ ...PEDIDO, propuestas: [] });
+
+    await service.findOne('ped1', 'esp2', Rol.ESPECIALISTA);
+
+    expect(opcionesDePropuestas(prisma).where).toEqual({
+      especialistaId: 'esp2',
+    });
+  });
+
+  it('el ADMIN ve todo', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    const r = await service.findOne('ped1', 'adm1', Rol.ADMIN);
+
+    expect(opcionesDePropuestas(prisma).where).toBeUndefined();
+    expect(r.propuestas).toHaveLength(1);
   });
 });
