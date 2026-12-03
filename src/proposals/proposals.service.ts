@@ -23,6 +23,10 @@ import {
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
 import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
+import {
+  reputacionDeEspecialistas,
+  SIN_CALIFICACIONES,
+} from '../calificaciones/reputacion';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
@@ -205,7 +209,6 @@ export class ProposalsService {
             ...USUARIO_PUBLICO_SELECT,
             perfil: {
               select: {
-                ratingPromedio: true,
                 descripcion: true,
                 categorias: OFICIOS_SELECT,
               },
@@ -217,20 +220,31 @@ export class ProposalsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // `perfil` conserva { ratingPromedio, descripcion } como antes; los oficios
-    // salen aplanados en `especialista.oficios`.
-    return propuestas.map(({ especialista, ...p }) => ({
-      ...p,
-      especialista: {
-        ...aplanarEspecialista(especialista),
-        perfil: especialista.perfil
-          ? {
-              ratingPromedio: especialista.perfil.ratingPromedio,
-              descripcion: especialista.perfil.descripcion,
-            }
-          : null,
-      },
-    }));
+    const reputaciones = await reputacionDeEspecialistas(
+      this.prisma,
+      propuestas.map((p) => p.especialistaId),
+    );
+
+    // `perfil` conserva { ratingPromedio, descripcion } como antes, pero
+    // ratingPromedio sale del promedio calculado (o 0): la columna nunca se
+    // escribió. La reputación completa va en `especialista.calificacion`.
+    return propuestas.map(({ especialista, ...p }) => {
+      const calificacion =
+        reputaciones.get(p.especialistaId) ?? SIN_CALIFICACIONES;
+      return {
+        ...p,
+        especialista: {
+          ...aplanarEspecialista(especialista),
+          calificacion,
+          perfil: especialista.perfil
+            ? {
+                ratingPromedio: calificacion.promedio ?? 0,
+                descripcion: especialista.perfil.descripcion,
+              }
+            : null,
+        },
+      };
+    });
   }
 
   async findMine(especialistaId: string) {

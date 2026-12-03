@@ -39,6 +39,7 @@ const crear = (oficios: string[]) => {
       updateMany: jest.fn().mockReturnValue('OP_CANCELAR_SOLICITUD'),
     },
     propuestaVersion: { create: jest.fn() },
+    calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
     especialistaCategoria: {
       findMany: jest
         .fn()
@@ -307,5 +308,38 @@ describe('ProposalsService: propuestas con desenlace', () => {
     const r = await service.reactivar('prop1', 'esp1');
 
     expect(r).toMatchObject({ estado: EstadoPropuesta.PENDIENTE });
+  });
+});
+
+describe('ProposalsService.findByOrder: reputación del especialista', () => {
+  it('ratingPromedio sale del promedio calculado (o 0) y suma calificacion', async () => {
+    const { prisma, service } = crear([]);
+    const fila = (especialistaId: string) => ({
+      id: `p-${especialistaId}`,
+      especialistaId,
+      especialista: {
+        id: especialistaId,
+        perfil: { descripcion: 'x', categorias: [] },
+      },
+    });
+    prisma.pedido.findUnique.mockResolvedValue({ clienteId: 'cli1' });
+    prisma.propuesta.findMany.mockResolvedValue([fila('e1'), fila('e2')]);
+    prisma.calificacion.groupBy.mockResolvedValue([
+      { especialistaId: 'e1', _avg: { puntuacion: 4.5 }, _count: { _all: 2 } },
+    ]);
+
+    const r = (await service.findByOrder('ped1', 'cli1', Rol.CLIENTE)) as unknown as {
+      especialista: unknown;
+    }[];
+
+    expect(prisma.calificacion.groupBy).toHaveBeenCalledTimes(1);
+    expect(r[0].especialista).toMatchObject({
+      calificacion: { promedio: 4.5, cantidad: 2 },
+      perfil: { ratingPromedio: 4.5, descripcion: 'x' },
+    });
+    expect(r[1].especialista).toMatchObject({
+      calificacion: { promedio: null, cantidad: 0 },
+      perfil: { ratingPromedio: 0 },
+    });
   });
 });

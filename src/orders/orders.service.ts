@@ -23,6 +23,11 @@ import {
   conNombresDeCategorias,
   SOLICITUD_SELECT,
 } from '../solicitudes/solicitudes-vista';
+import {
+  reputacionDeClientes,
+  reputacionDeEspecialistas,
+  SIN_CALIFICACIONES,
+} from '../calificaciones/reputacion';
 
 @Injectable()
 export class OrdersService {
@@ -132,12 +137,23 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
+    // El feed lo ve solo un ESPECIALISTA: puede llevar la reputación del cliente.
+    const reputaciones = await reputacionDeClientes(
+      this.prisma,
+      pedidos.map((p) => p.clienteId),
+    );
+
     return {
       alcance,
       oficios,
       sinOficios,
       pedidos: pedidos.map(({ propuestas, ...pedido }) => ({
         ...pedido,
+        cliente: {
+          ...pedido.cliente,
+          calificacion:
+            reputaciones.get(pedido.clienteId) ?? SIN_CALIFICACIONES,
+        },
         puedeProponer: misIds.has(pedido.categoriaId),
         yaPropuse: propuestas.length > 0,
       })),
@@ -177,6 +193,8 @@ export class OrdersService {
             estado: true,
             version: true,
             createdAt: true,
+            desenlace: true,
+            desenlaceEn: true,
             especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
             versionHistory: {
               orderBy: { version: 'desc' as const },
@@ -191,11 +209,38 @@ export class OrdersService {
     if (rol === Rol.CLIENTE && pedido.clienteId !== userId) {
       throw new ForbiddenException('No sos el dueño de este pedido');
     }
+    // Reputación: el ESPECIALISTA ve la del cliente; el dueño y el admin, la
+    // de cada especialista. Al CLIENTE nunca le llega cliente.calificacion.
+    const esEspecialista = rol === Rol.ESPECIALISTA;
+    const [repEspecialistas, repClientes] = await Promise.all([
+      esEspecialista
+        ? null
+        : reputacionDeEspecialistas(
+            this.prisma,
+            pedido.propuestas.map((p) => p.especialistaId),
+          ),
+      esEspecialista
+        ? reputacionDeClientes(this.prisma, [pedido.clienteId])
+        : null,
+    ]);
     const respuesta = {
       ...pedido,
+      ...(repClientes && {
+        cliente: {
+          ...pedido.cliente,
+          calificacion:
+            repClientes.get(pedido.clienteId) ?? SIN_CALIFICACIONES,
+        },
+      }),
       propuestas: pedido.propuestas.map((p) => ({
         ...p,
-        especialista: aplanarEspecialista(p.especialista),
+        especialista: {
+          ...aplanarEspecialista(p.especialista),
+          ...(repEspecialistas && {
+            calificacion:
+              repEspecialistas.get(p.especialistaId) ?? SIN_CALIFICACIONES,
+          }),
+        },
       })),
     };
     if (rol !== Rol.CLIENTE) return respuesta;

@@ -19,6 +19,7 @@ const crear = (oficios: { id: string; nombre: string }[] = []) => {
       findUnique: jest.fn(),
     },
     solicitudCambio: { findFirst: jest.fn().mockResolvedValue(null) },
+    calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
     categoria: {
       findMany: jest.fn().mockResolvedValue([
         { id: 'cat-carp', nombre: 'Carpintería' },
@@ -100,7 +101,7 @@ describe('OrdersService.feed', () => {
   it('otros sin oficios: todos los rubros, con puedeProponer false', async () => {
     const { prisma, service } = crear([]);
     prisma.pedido.findMany.mockResolvedValue([
-      { id: 'p1', categoriaId: 'cat-carp', propuestas: [] },
+      { id: 'p1', categoriaId: 'cat-carp', clienteId: 'cli1', propuestas: [] },
     ]);
 
     const r = await service.feed('esp1', { alcance: 'otros' });
@@ -110,6 +111,8 @@ describe('OrdersService.feed', () => {
       {
         id: 'p1',
         categoriaId: 'cat-carp',
+        clienteId: 'cli1',
+        cliente: { calificacion: { promedio: null, cantidad: 0 } },
         puedeProponer: false,
         yaPropuse: false,
       },
@@ -125,7 +128,7 @@ describe('OrdersService.feed', () => {
 
     const r = await service.feed('esp1', {});
 
-    expect(r.pedidos).toEqual([
+    expect(r.pedidos).toMatchObject([
       {
         id: 'p1',
         categoriaId: 'cat-plom',
@@ -139,6 +142,7 @@ describe('OrdersService.feed', () => {
         yaPropuse: false,
       },
     ]);
+    expect(r.pedidos[0]).not.toHaveProperty('propuestas');
     const include = prisma.pedido.findMany.mock.calls[0][0].include;
     expect(include.propuestas).toEqual({
       where: { especialistaId: 'esp1' },
@@ -171,7 +175,11 @@ describe('OrdersService.findOne: privacidad', () => {
     const r = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
 
     expect(opcionesDePropuestas(prisma).where).toBeUndefined();
-    expect(r.propuestas[0].especialista).toEqual({ id: 'esp1', oficios: [] });
+    expect(r.propuestas[0].especialista).toEqual({
+      id: 'esp1',
+      oficios: [],
+      calificacion: { promedio: null, cantidad: 0 },
+    });
   });
 
   it('un CLIENTE que no es el dueño recibe 403', async () => {
@@ -334,5 +342,78 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
       estado: 'ABIERTO',
     });
+  });
+});
+
+describe('OrdersService: reputación y privacidad de cliente.calificacion', () => {
+  const PEDIDO = {
+    id: 'ped1',
+    clienteId: 'cli1',
+    cliente: { id: 'cli1', nombre: 'Ana' },
+    propuestas: [
+      {
+        id: 'prop1',
+        especialistaId: 'esp1',
+        especialista: { id: 'esp1', perfil: null },
+      },
+    ],
+  };
+
+  it('feed (ESPECIALISTA): cliente.calificacion con un solo groupBy', async () => {
+    const { prisma, service } = crear([PLOMERIA]);
+    prisma.pedido.findMany.mockResolvedValue([
+      { ...PEDIDO, categoriaId: 'cat-plom', propuestas: [] },
+      { ...PEDIDO, id: 'ped2', categoriaId: 'cat-plom', propuestas: [] },
+    ]);
+    prisma.calificacion.groupBy.mockResolvedValue([
+      { clienteId: 'cli1', _avg: { puntuacion: 3.5 }, _count: { _all: 2 } },
+    ]);
+
+    const r = await service.feed('esp1', {});
+
+    expect(prisma.calificacion.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.calificacion.groupBy.mock.calls[0][0].where).toMatchObject({
+      direccion: 'ESPECIALISTA_A_CLIENTE',
+    });
+    expect(r.pedidos[1].cliente).toEqual({
+      id: 'cli1',
+      nombre: 'Ana',
+      calificacion: { promedio: 3.5, cantidad: 2 },
+    });
+  });
+
+  it('GET /orders/:id del ESPECIALISTA: cliente.calificacion, sin reputación de especialistas', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    const r = await service.findOne('ped1', 'esp1', Rol.ESPECIALISTA);
+
+    expect(r.cliente).toHaveProperty('calificacion');
+    expect(r.propuestas[0].especialista).not.toHaveProperty('calificacion');
+    expect(prisma.calificacion.groupBy.mock.calls[0][0].by).toEqual([
+      'clienteId',
+    ]);
+  });
+
+  it('el CLIENTE nunca recibe cliente.calificacion: GET /orders/:id, /orders y /orders/mine', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+    prisma.pedido.findMany.mockResolvedValue([PEDIDO]);
+
+    const detalle = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
+    const abiertos = await service.findAll({});
+    const mios = await service.findByCliente('cli1');
+
+    expect(detalle.cliente).not.toHaveProperty('calificacion');
+    expect(detalle.propuestas[0].especialista).toHaveProperty('calificacion');
+    for (const p of [...abiertos, ...mios]) {
+      expect((p as Record<string, unknown>).cliente).not.toHaveProperty(
+        'calificacion',
+      );
+    }
+    // Ninguna consulta de reputación de clientes en las respuestas del CLIENTE.
+    for (const [args] of prisma.calificacion.groupBy.mock.calls) {
+      expect(args.by).not.toContain('clienteId');
+    }
   });
 });
