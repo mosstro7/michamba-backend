@@ -3,10 +3,33 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPropuesta } from '@prisma/client';
+import { EstadoPropuesta, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChatDto } from './dto/create-chat.dto';
+import {
+  aplanarEspecialista,
+  ESPECIALISTA_PUBLICO_SELECT,
+  USUARIO_PUBLICO_SELECT,
+} from '../users/usuario-publico';
+
+const PEDIDO_DE_CHAT_SELECT = {
+  id: true,
+  titulo: true,
+  estado: true,
+  cliente: { select: USUARIO_PUBLICO_SELECT },
+} satisfies Prisma.PedidoSelect;
+
+// Mensaje con el remitente público (incluye fotoUrl). Lo usan GET /chats/:id,
+// GET /chats/:id/messages y el evento new_message del socket.
+const MENSAJE_SELECT = {
+  id: true,
+  contenido: true,
+  leido: true,
+  createdAt: true,
+  remitenteId: true,
+  remitente: { select: USUARIO_PUBLICO_SELECT },
+} satisfies Prisma.MensajeSelect;
 
 @Injectable()
 export class ChatService {
@@ -104,25 +127,11 @@ export class ChatService {
           id: true,
           especialistaId: true,
           createdAt: true,
-          pedido: {
-            select: {
-              id: true,
-              titulo: true,
-              estado: true,
-              cliente: { select: { id: true, nombre: true, apellido: true } },
-            },
-          },
-          especialista: { select: { id: true, nombre: true, apellido: true } },
+          pedido: { select: PEDIDO_DE_CHAT_SELECT },
+          especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
           mensajes: {
             orderBy: { createdAt: 'asc' },
-            select: {
-              id: true,
-              contenido: true,
-              leido: true,
-              createdAt: true,
-              remitenteId: true,
-              remitente: { select: { id: true, nombre: true, apellido: true } },
-            },
+            select: MENSAJE_SELECT,
           },
         },
       }),
@@ -131,8 +140,13 @@ export class ChatService {
         select: { id: true, estado: true, precioOferta: true, descripcion: true },
       }),
     ]);
+    if (!chatData) throw new NotFoundException('Chat no encontrado');
 
-    return { ...chatData, propuesta };
+    return {
+      ...chatData,
+      especialista: aplanarEspecialista(chatData.especialista),
+      propuesta,
+    };
   }
 
   async getMessages(chatId: string, userId: string) {
@@ -142,14 +156,7 @@ export class ChatService {
     return this.prisma.mensaje.findMany({
       where: { chatId },
       orderBy: { createdAt: 'asc' },
-      select: {
-        id: true,
-        contenido: true,
-        leido: true,
-        createdAt: true,
-        remitenteId: true,
-        remitente: { select: { id: true, nombre: true, apellido: true } },
-      },
+      select: MENSAJE_SELECT,
     });
   }
 
@@ -169,15 +176,7 @@ export class ChatService {
   async saveMessage(chatId: string, senderId: string, content: string) {
     return this.prisma.mensaje.create({
       data: { chatId, remitenteId: senderId, contenido: content },
-      select: {
-        id: true,
-        chatId: true,
-        contenido: true,
-        leido: true,
-        createdAt: true,
-        remitenteId: true,
-        remitente: { select: { id: true, nombre: true, apellido: true } },
-      },
+      select: { chatId: true, ...MENSAJE_SELECT },
     });
   }
 
@@ -208,13 +207,7 @@ export class ChatService {
         especialistaId: true,
         clienteId: true,
         createdAt: true,
-        especialista: {
-          select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-          },
-        },
+        especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
         mensajes: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -230,7 +223,7 @@ export class ChatService {
       id: chat.id,
       pedidoId: chat.pedidoId,
       especialistaId: chat.especialistaId,
-      especialista: chat.especialista,
+      especialista: aplanarEspecialista(chat.especialista),
       ultimoMensaje: chat.mensajes[0] ?? null,
       mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
       createdAt: chat.createdAt,
@@ -263,15 +256,8 @@ export class ChatService {
         id: true,
         especialistaId: true,
         createdAt: true,
-        pedido: {
-          select: {
-            id: true,
-            titulo: true,
-            estado: true,
-            cliente: { select: { id: true, nombre: true, apellido: true } },
-          },
-        },
-        especialista: { select: { id: true, nombre: true, apellido: true } },
+        pedido: { select: PEDIDO_DE_CHAT_SELECT },
+        especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
         mensajes: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -285,6 +271,7 @@ export class ChatService {
 
     return chats.map((chat) => ({
       ...chat,
+      especialista: aplanarEspecialista(chat.especialista),
       ultimoMensaje: chat.mensajes[0] ?? null,
       mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
     }));

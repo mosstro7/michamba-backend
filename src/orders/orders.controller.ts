@@ -9,6 +9,7 @@ import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
+import { FeedOrdersDto } from './dto/feed-orders.dto';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
@@ -35,6 +36,18 @@ export class OrdersController {
     return this.ordersService.findAll(filters);
   }
 
+  // Declarado antes de :id para que "feed" no se tome como id de pedido.
+  @Get('feed')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ESPECIALISTA)
+  @ApiOperation({
+    summary:
+      'Feed del especialista filtrado por sus oficios (alcance mios|otros, categoriaIds CSV, barrio). Devuelve { alcance, oficios, sinOficios, pedidos[] con puedeProponer y yaPropuse }',
+  })
+  feed(@Query() dto: FeedOrdersDto, @CurrentUser() user: { id: string }) {
+    return this.ordersService.feed(user.id, dto);
+  }
+
   @Get('mine')
   @ApiOperation({ summary: 'Listar pedidos del cliente autenticado' })
   findMine(@CurrentUser() user: { id: string }) {
@@ -42,9 +55,15 @@ export class OrdersController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Ver detalle de un pedido' })
-  findOne(@Param('id') id: string) {
-    return this.ordersService.findOne(id);
+  @ApiOperation({
+    summary:
+      'Ver detalle de un pedido. CLIENTE dueño y ADMIN: todas las propuestas. ESPECIALISTA: solo la suya. CLIENTE que no es dueño: 403',
+  })
+  findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; rol: Rol },
+  ) {
+    return this.ordersService.findOne(id, user.id, user.rol);
   }
 
   @Patch(':id/finalizar')

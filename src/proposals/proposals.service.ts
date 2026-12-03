@@ -11,6 +11,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 import { calcularCupo, formatearFechaAR, VENTANA_CUPO_DIAS } from './cupo';
+import {
+  aplanarEspecialista,
+  OFICIOS_SELECT,
+  USUARIO_PUBLICO_SELECT,
+} from '../users/usuario-publico';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
@@ -39,6 +44,7 @@ export class ProposalsService {
   async create(dto: CreateProposalDto, especialistaId: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: dto.orderId },
+      include: { categoria: { select: { id: true, nombre: true } } },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.estado !== EstadoPedido.ABIERTO) {
@@ -49,6 +55,26 @@ export class ProposalsService {
       where: { pedidoId: dto.orderId, especialistaId },
     });
     if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
+
+    // La regla de oficios solo aplica al CREAR. update() y reactivar() no la
+    // chequean a propósito: una propuesta enviada en un rubro que después el
+    // especialista quitó de sus oficios sigue valiendo (decisión de Juan, 03/12).
+    const oficios = await this.prisma.especialistaCategoria.findMany({
+      where: { especialista: { usuarioId: especialistaId } },
+      select: { categoriaId: true },
+    });
+    if (!oficios.some((o) => o.categoriaId === pedido.categoriaId)) {
+      const sinOficios = oficios.length === 0;
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'OFICIO_NO_CORRESPONDE',
+        message: sinOficios
+          ? 'Cargá tus oficios en tu perfil para enviar propuestas.'
+          : `Este pedido es de ${pedido.categoria.nombre} y no está entre tus oficios.`,
+        categoria: pedido.categoria,
+        sinOficios,
+      });
+    }
 
     const cupo = await this.getCupo(especialistaId);
     if (cupo.limite !== null && cupo.usadas >= cupo.limite) {
@@ -134,7 +160,7 @@ export class ProposalsService {
       throw new ForbiddenException('Solo el dueño del pedido puede ver sus propuestas');
     }
 
-    return this.prisma.propuesta.findMany({
+    const propuestas = await this.prisma.propuesta.findMany({
       where: { pedidoId: orderId },
       select: {
         id: true,
@@ -146,16 +172,35 @@ export class ProposalsService {
         createdAt: true,
         especialista: {
           select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-            perfil: { select: { ratingPromedio: true, descripcion: true } },
+            ...USUARIO_PUBLICO_SELECT,
+            perfil: {
+              select: {
+                ratingPromedio: true,
+                descripcion: true,
+                categorias: OFICIOS_SELECT,
+              },
+            },
           },
         },
         versionHistory: VERSION_HISTORY_SELECT,
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // `perfil` conserva { ratingPromedio, descripcion } como antes; los oficios
+    // salen aplanados en `especialista.oficios`.
+    return propuestas.map(({ especialista, ...p }) => ({
+      ...p,
+      especialista: {
+        ...aplanarEspecialista(especialista),
+        perfil: especialista.perfil
+          ? {
+              ratingPromedio: especialista.perfil.ratingPromedio,
+              descripcion: especialista.perfil.descripcion,
+            }
+          : null,
+      },
+    }));
   }
 
   async findMine(especialistaId: string) {
@@ -178,7 +223,7 @@ export class ProposalsService {
             descripcion: true,
             estado: true,
             categoria: { select: { id: true, nombre: true } },
-            cliente: { select: { id: true, nombre: true, apellido: true } },
+            cliente: { select: USUARIO_PUBLICO_SELECT },
           },
         },
       },

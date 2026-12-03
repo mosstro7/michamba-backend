@@ -53,7 +53,7 @@ export class UsersController {
 
   @Post('me/foto')
   @UseGuards(RolesGuard)
-  @Roles(Rol.ESPECIALISTA)
+  @Roles(Rol.ESPECIALISTA, Rol.CLIENTE)
   @UseInterceptors(
     FileInterceptor('archivo', {
       storage: memoryStorage(),
@@ -70,7 +70,7 @@ export class UsersController {
   })
   @ApiOperation({
     summary:
-      'Subir o reemplazar la foto de perfil (jpg, png o webp, máx. 5 MB). Solo ESPECIALISTA. Devuelve lo mismo que GET /usuarios/me',
+      'Subir o reemplazar la foto de perfil (jpg, png o webp, máx. 5 MB). ESPECIALISTA o CLIENTE. Devuelve lo mismo que GET /usuarios/me',
   })
   subirFoto(
     @UploadedFile() archivo: Express.Multer.File | undefined,
@@ -81,10 +81,10 @@ export class UsersController {
 
   @Delete('me/foto')
   @UseGuards(RolesGuard)
-  @Roles(Rol.ESPECIALISTA)
+  @Roles(Rol.ESPECIALISTA, Rol.CLIENTE)
   @ApiOperation({
     summary:
-      'Borrar la foto de perfil. Solo ESPECIALISTA. Devuelve lo mismo que GET /usuarios/me',
+      'Borrar la foto de perfil. ESPECIALISTA o CLIENTE. Devuelve lo mismo que GET /usuarios/me',
   })
   borrarFoto(@CurrentUser() user: { id: string }) {
     return this.usersService.borrarFoto(user.id);
