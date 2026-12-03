@@ -254,3 +254,85 @@ describe('OrdersService.findOne: solicitudPendiente', () => {
     expect(prisma.solicitudCambio.findFirst).not.toHaveBeenCalled();
   });
 });
+
+describe('OrdersService: desenlace en finalizar y cancelar', () => {
+  const PEDIDO_EN_PROGRESO = {
+    id: 'ped1',
+    titulo: 'Prueba',
+    clienteId: 'cli1',
+    estado: 'EN_PROGRESO',
+  };
+
+  const crearTransiciones = () => {
+    const prisma = {
+      pedido: {
+        findUnique: jest.fn().mockResolvedValue(PEDIDO_EN_PROGRESO),
+        update: jest.fn((args) => ({ op: 'pedido', ...args })),
+      },
+      propuesta: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'prop1', especialistaId: 'esp1' }),
+        update: jest.fn((args) => ({ op: 'propuesta', ...args })),
+      },
+      calificacion: {
+        create: jest.fn((args) => ({ op: 'calificacion', ...args })),
+      },
+      $transaction: jest.fn((ops: unknown[]) => Promise.resolve(ops)),
+    };
+    const notifications = { notify: jest.fn() };
+    const service = new OrdersService(
+      prisma as unknown as PrismaService,
+      notifications as unknown as NotificationsService,
+    );
+    return { prisma, notifications, service };
+  };
+
+  it('finalizar: desenlace FINALIZADO en la propuesta y calificación con propuestaId, en una transacción', async () => {
+    const { prisma, service } = crearTransiciones();
+
+    await service.finalizar('ped1', 'cli1', { puntuacion: 5, comentario: 'Bien' });
+
+    const ops = prisma.$transaction.mock.calls[0][0];
+    expect(ops).toHaveLength(3);
+    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'prop1' },
+      data: { desenlace: 'FINALIZADO' },
+    });
+    expect(prisma.calificacion.create.mock.calls[0][0].data).toMatchObject({
+      pedidoId: 'ped1',
+      propuestaId: 'prop1',
+      direccion: 'CLIENTE_A_ESPECIALISTA',
+      desenlace: 'FINALIZADO',
+      puntuacion: 5,
+    });
+  });
+
+  it('cancela el cliente: pedido CANCELADO y propuesta CANCELADA con desenlace, en una transacción', async () => {
+    const { prisma, service } = crearTransiciones();
+
+    const r = await service.cancel('ped1', 'cli1', Rol.CLIENTE, 'motivo');
+
+    expect(r).toEqual({ estado: 'CANCELADO' });
+    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2);
+    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'prop1' },
+      data: { estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' },
+    });
+  });
+
+  it('se retira el especialista: pedido ABIERTO y propuesta RETIRADA con desenlace ESPECIALISTA_SE_RETIRO', async () => {
+    const { prisma, service } = crearTransiciones();
+
+    const r = await service.cancel('ped1', 'esp1', Rol.ESPECIALISTA, 'motivo');
+
+    expect(r).toEqual({ estado: 'ABIERTO' });
+    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'prop1' },
+      data: { estado: 'RETIRADA', desenlace: 'ESPECIALISTA_SE_RETIRO' },
+    });
+    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
+      estado: 'ABIERTO',
+    });
+  });
+});

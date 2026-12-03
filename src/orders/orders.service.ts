@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  DesenlaceTrabajo,
+  DireccionCalificacion,
   EstadoPedido,
   EstadoPropuesta,
   EstadoSolicitud,
@@ -228,22 +230,29 @@ export class OrdersService {
 
     const propuestaAceptada = await this.prisma.propuesta.findFirst({
       where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
-      select: { especialistaId: true },
+      select: { id: true, especialistaId: true },
     });
     if (!propuestaAceptada) {
       throw new BadRequestException('No hay propuesta aceptada para este pedido');
     }
 
-    const [, calificacion] = await this.prisma.$transaction([
+    const [, , calificacion] = await this.prisma.$transaction([
       this.prisma.pedido.update({
         where: { id },
         data: { estado: EstadoPedido.FINALIZADO },
       }),
+      this.prisma.propuesta.update({
+        where: { id: propuestaAceptada.id },
+        data: { desenlace: DesenlaceTrabajo.FINALIZADO, desenlaceEn: new Date() },
+      }),
       this.prisma.calificacion.create({
         data: {
           pedidoId: id,
+          propuestaId: propuestaAceptada.id,
           clienteId,
           especialistaId: propuestaAceptada.especialistaId,
+          direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+          desenlace: DesenlaceTrabajo.FINALIZADO,
           puntuacion: dto.puntuacion,
           comentario: dto.comentario,
         },
@@ -254,7 +263,7 @@ export class OrdersService {
       propuestaAceptada.especialistaId,
       {
         tipo: 'PEDIDO_FINALIZADO',
-        contenido: `El cliente finalizó el pedido "${pedido.titulo}" y te calificó con ${dto.puntuacion} estrellas.`,
+        contenido: `El cliente finalizó el pedido "${pedido.titulo}" y te calificó con ${dto.puntuacion} estrellas. Podés calificar al cliente desde el chat.`,
         pedidoId: id,
       },
       clienteId,
@@ -280,20 +289,36 @@ export class OrdersService {
 
       const propuestaAceptada = await this.prisma.propuesta.findFirst({
         where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
-        select: { especialistaId: true },
+        select: { id: true, especialistaId: true },
       });
 
-      await this.prisma.pedido.update({
-        where: { id },
-        data: { estado: EstadoPedido.CANCELADO },
-      });
+      // La propuesta aceptada pasa a CANCELADA con su desenlace, en la misma
+      // transacción que el pedido (antes quedaba ACEPTADA con el pedido CANCELADO).
+      await this.prisma.$transaction([
+        this.prisma.pedido.update({
+          where: { id },
+          data: { estado: EstadoPedido.CANCELADO },
+        }),
+        ...(propuestaAceptada
+          ? [
+              this.prisma.propuesta.update({
+                where: { id: propuestaAceptada.id },
+                data: {
+                  estado: EstadoPropuesta.CANCELADA,
+                  desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
+                  desenlaceEn: new Date(),
+                },
+              }),
+            ]
+          : []),
+      ]);
 
       if (propuestaAceptada) {
         await this.notifications.notify(
           propuestaAceptada.especialistaId,
           {
             tipo: 'PEDIDO_CANCELADO',
-            contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}"`,
+            contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}". Podés dejar una reseña desde el chat.`,
             pedidoId: id,
           },
           userId,
@@ -319,7 +344,11 @@ export class OrdersService {
       }),
       this.prisma.propuesta.update({
         where: { id: propuestaAceptada.id },
-        data: { estado: EstadoPropuesta.RETIRADA },
+        data: {
+          estado: EstadoPropuesta.RETIRADA,
+          desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
+          desenlaceEn: new Date(),
+        },
       }),
     ]);
 
@@ -327,7 +356,7 @@ export class OrdersService {
       pedido.clienteId,
       {
         tipo: 'PEDIDO_CANCELADO',
-        contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}"`,
+        contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}". Podés dejar una reseña desde el chat.`,
         pedidoId: id,
       },
       userId,
