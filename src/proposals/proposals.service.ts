@@ -44,6 +44,7 @@ export class ProposalsService {
   async create(dto: CreateProposalDto, especialistaId: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: dto.orderId },
+      include: { categoria: { select: { id: true, nombre: true } } },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.estado !== EstadoPedido.ABIERTO) {
@@ -54,6 +55,26 @@ export class ProposalsService {
       where: { pedidoId: dto.orderId, especialistaId },
     });
     if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
+
+    // La regla de oficios solo aplica al CREAR. update() y reactivar() no la
+    // chequean a propósito: una propuesta enviada en un rubro que después el
+    // especialista quitó de sus oficios sigue valiendo (decisión de Juan, 03/12).
+    const oficios = await this.prisma.especialistaCategoria.findMany({
+      where: { especialista: { usuarioId: especialistaId } },
+      select: { categoriaId: true },
+    });
+    if (!oficios.some((o) => o.categoriaId === pedido.categoriaId)) {
+      const sinOficios = oficios.length === 0;
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'OFICIO_NO_CORRESPONDE',
+        message: sinOficios
+          ? 'Cargá tus oficios en tu perfil para enviar propuestas.'
+          : `Este pedido es de ${pedido.categoria.nombre} y no está entre tus oficios.`,
+        categoria: pedido.categoria,
+        sinOficios,
+      });
+    }
 
     const cupo = await this.getCupo(especialistaId);
     if (cupo.limite !== null && cupo.usadas >= cupo.limite) {
