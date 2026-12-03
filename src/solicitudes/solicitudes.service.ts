@@ -1,0 +1,378 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  EstadoPedido,
+  EstadoSolicitud,
+  Prisma,
+  Rol,
+  TipoSolicitud,
+} from '@prisma/client';
+import { NotificationsService } from '../notifications/notifications.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { CrearSolicitudDto } from './dto/solicitudes.dto';
+import {
+  conNombresDeCategorias,
+  SOLICITUD_ADMIN_SELECT,
+  SOLICITUD_SELECT,
+} from './solicitudes-vista';
+
+const mismoConjunto = (a: string[], b: string[]) => {
+  const sa = new Set(a);
+  return sa.size === new Set(b).size && b.every((id) => sa.has(id));
+};
+
+const yaPendiente = (tipo: TipoSolicitud) =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'SOLICITUD_PENDIENTE',
+    message:
+      tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+        ? 'Este pedido ya tiene una solicitud de cambio de rubro pendiente. Cancelala para pedir otra.'
+        : 'Ya tenés una solicitud de cambio de oficios pendiente. Cancelala para pedir otra.',
+  });
+
+@Injectable()
+export class SolicitudesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  // ---------------------------------------------------------- solicitante
+
+  async crear(userId: string, rol: Rol, dto: CrearSolicitudDto) {
+    const motivo = dto.motivo?.trim() || null;
+    const datos =
+      dto.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+        ? await this.validarRubro(userId, rol, dto)
+        : await this.validarOficios(userId, rol, dto);
+
+    const pendiente = await this.prisma.solicitudCambio.findFirst({
+      where: {
+        tipo: dto.tipo,
+        estado: EstadoSolicitud.PENDIENTE,
+        ...(datos.pedidoId
+          ? { pedidoId: datos.pedidoId }
+          : { solicitanteId: userId }),
+      },
+      select: { id: true },
+    });
+    if (pendiente) throw yaPendiente(dto.tipo);
+
+    let creada;
+    try {
+      creada = await this.prisma.solicitudCambio.create({
+        data: {
+          tipo: dto.tipo,
+          solicitanteId: userId,
+          pedidoId: datos.pedidoId,
+          categoriasActuales: datos.actuales,
+          categoriasPropuestas: datos.propuestas,
+          motivo,
+        },
+        select: SOLICITUD_SELECT,
+      });
+    } catch (e) {
+      // Carrera con otra solicitud simultánea: la frena el índice único parcial.
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        throw yaPendiente(dto.tipo);
+      }
+      throw e;
+    }
+
+    const [vista] = await conNombresDeCategorias(this.prisma, [creada]);
+    await this.avisarAdmins(userId, vista.pedidoId, (quien) =>
+      vista.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+        ? `${quien} pidió cambiar el rubro del pedido "${vista.pedido?.titulo}" de ${vista.actuales[0]?.nombre} a ${vista.propuestas[0]?.nombre}.`
+        : `${quien} pidió cambiar sus oficios.`,
+    );
+    return vista;
+  }
+
+  private async validarRubro(userId: string, rol: Rol, dto: CrearSolicitudDto) {
+    if (rol !== Rol.CLIENTE) {
+      throw new ForbiddenException(
+        'Solo el cliente puede pedir cambiar el rubro de un pedido',
+      );
+    }
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id: dto.pedidoId! },
+      select: { id: true, clienteId: true, estado: true, categoriaId: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== userId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
+    if (pedido.estado !== EstadoPedido.ABIERTO) {
+      throw new BadRequestException(
+        'Solo se puede cambiar el rubro de un pedido abierto',
+      );
+    }
+    const categoria = await this.prisma.categoria.findUnique({
+      where: { id: dto.categoriaId! },
+      select: { id: true },
+    });
+    if (!categoria) throw new BadRequestException('Categoría inexistente');
+    if (categoria.id === pedido.categoriaId) {
+      throw new BadRequestException('El pedido ya es de ese rubro');
+    }
+    return {
+      pedidoId: pedido.id,
+      actuales: [pedido.categoriaId],
+      propuestas: [categoria.id],
+    };
+  }
+
+  private async validarOficios(
+    userId: string,
+    rol: Rol,
+    dto: CrearSolicitudDto,
+  ) {
+    if (rol !== Rol.ESPECIALISTA) {
+      throw new ForbiddenException(
+        'Solo un especialista puede pedir cambiar sus oficios',
+      );
+    }
+    const propuestas = dto.categoriaIds!;
+    // Decisión 8: no se puede pedir quedar sin oficios.
+    if (propuestas.length === 0) {
+      throw new BadRequestException('Tenés que quedar con al menos un oficio');
+    }
+    const actuales = (
+      await this.prisma.especialistaCategoria.findMany({
+        where: { especialista: { usuarioId: userId } },
+        select: { categoriaId: true },
+      })
+    ).map((f) => f.categoriaId);
+    if (actuales.length === 0) {
+      throw new BadRequestException('La primera carga se hace desde tu perfil');
+    }
+    const existentes = await this.prisma.categoria.findMany({
+      where: { id: { in: propuestas } },
+      select: { id: true },
+    });
+    const encontradas = new Set(existentes.map((c) => c.id));
+    const faltantes = propuestas.filter((id) => !encontradas.has(id));
+    if (faltantes.length > 0) {
+      throw new BadRequestException(
+        `Categoría inexistente: ${faltantes.join(', ')}`,
+      );
+    }
+    if (mismoConjunto(actuales, propuestas)) {
+      throw new BadRequestException(
+        'La lista pedida es igual a tus oficios actuales',
+      );
+    }
+    return { pedidoId: null, actuales, propuestas };
+  }
+
+  /** SOLICITUD_NUEVA a todos los ADMIN, con pedidoId si es de rubro. */
+  private async avisarAdmins(
+    solicitanteId: string,
+    pedidoId: string | null,
+    describir: (quien: string) => string,
+  ) {
+    const [solicitante, admins] = await Promise.all([
+      this.prisma.usuario.findUnique({
+        where: { id: solicitanteId },
+        select: { nombre: true, apellido: true },
+      }),
+      this.prisma.usuario.findMany({
+        where: { rol: Rol.ADMIN },
+        select: { id: true },
+      }),
+    ]);
+    const quien =
+      `${solicitante?.nombre ?? ''} ${solicitante?.apellido ?? ''}`.trim();
+    await this.notifications.notify(
+      admins.map((a) => a.id),
+      {
+        tipo: 'SOLICITUD_NUEVA',
+        contenido: describir(quien),
+        ...(pedidoId && { pedidoId }),
+      },
+      solicitanteId,
+    );
+  }
+
+  async listarMias(userId: string, estado?: EstadoSolicitud) {
+    const filas = await this.prisma.solicitudCambio.findMany({
+      where: { solicitanteId: userId, ...(estado && { estado }) },
+      select: SOLICITUD_SELECT,
+      orderBy: { createdAt: 'desc' },
+    });
+    return conNombresDeCategorias(this.prisma, filas);
+  }
+
+  async cancelar(userId: string, id: string) {
+    const { count } = await this.prisma.solicitudCambio.updateMany({
+      where: { id, solicitanteId: userId, estado: EstadoSolicitud.PENDIENTE },
+      data: { estado: EstadoSolicitud.CANCELADA },
+    });
+    const fila = await this.prisma.solicitudCambio.findUnique({
+      where: { id },
+      select: SOLICITUD_SELECT,
+    });
+    if (!fila || fila.solicitanteId !== userId) {
+      throw new NotFoundException('Solicitud no encontrada');
+    }
+    if (count === 0) {
+      throw new ConflictException('La solicitud ya no está pendiente');
+    }
+    const [vista] = await conNombresDeCategorias(this.prisma, [fila]);
+    return vista;
+  }
+
+  // ---------------------------------------------------------------- admin
+
+  async listarAdmin(
+    estado: EstadoSolicitud = EstadoSolicitud.PENDIENTE,
+    tipo?: TipoSolicitud,
+  ) {
+    const filas = await this.prisma.solicitudCambio.findMany({
+      where: { estado, ...(tipo && { tipo }) },
+      select: SOLICITUD_ADMIN_SELECT,
+      // Cola de revisión: la más vieja primero.
+      orderBy: { createdAt: 'asc' },
+    });
+    return conNombresDeCategorias(this.prisma, filas);
+  }
+
+  /**
+   * Marca APROBADA y aplica el cambio en la misma transacción. Si algo falla
+   * (por ejemplo, el pedido ya no está ABIERTO) no queda nada aplicado.
+   */
+  async aprobar(adminId: string, id: string) {
+    const solicitud = await this.prisma.solicitudCambio.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        tipo: true,
+        solicitanteId: true,
+        pedidoId: true,
+        categoriasPropuestas: true,
+      },
+    });
+    if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
+
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.solicitudCambio.updateMany({
+        where: { id, estado: EstadoSolicitud.PENDIENTE },
+        data: {
+          estado: EstadoSolicitud.APROBADA,
+          revisadoPorId: adminId,
+          revisadoEn: new Date(),
+        },
+      });
+      if (count === 0) {
+        throw new ConflictException('La solicitud ya no está pendiente');
+      }
+
+      if (solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO) {
+        // Escritura condicional: si el pedido dejó de estar ABIERTO, no se toca.
+        // Decisión 9: las propuestas existentes no se tocan ni se avisa.
+        const pedido = await tx.pedido.updateMany({
+          where: { id: solicitud.pedidoId!, estado: EstadoPedido.ABIERTO },
+          data: { categoriaId: solicitud.categoriasPropuestas[0] },
+        });
+        if (pedido.count === 0) {
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'PEDIDO_NO_ABIERTO',
+            message:
+              'El pedido ya no está abierto: no se puede cambiar su rubro.',
+          });
+        }
+        return;
+      }
+
+      // Oficios: mismo reemplazo completo que PATCH /usuarios/me.
+      const perfil = await tx.perfilEspecialista.upsert({
+        where: { usuarioId: solicitud.solicitanteId },
+        create: { usuarioId: solicitud.solicitanteId },
+        update: {},
+        select: { id: true },
+      });
+      await tx.especialistaCategoria.deleteMany({
+        where: { especialistaId: perfil.id },
+      });
+      await tx.especialistaCategoria.createMany({
+        data: solicitud.categoriasPropuestas.map((categoriaId) => ({
+          especialistaId: perfil.id,
+          categoriaId,
+        })),
+      });
+    });
+
+    const vista = await this.vistaAdmin(id);
+    await this.notifications.notify(
+      solicitud.solicitanteId,
+      {
+        tipo: 'SOLICITUD_APROBADA',
+        contenido:
+          solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+            ? `Se aprobó el cambio de rubro de tu pedido "${vista.pedido?.titulo}" a ${vista.propuestas[0]?.nombre}.`
+            : 'Se aprobó el cambio de tus oficios.',
+        ...(solicitud.pedidoId && { pedidoId: solicitud.pedidoId }),
+      },
+      adminId,
+    );
+    return vista;
+  }
+
+  async rechazar(adminId: string, id: string, motivoBruto: string) {
+    const motivo = motivoBruto?.trim();
+    if (!motivo) {
+      throw new BadRequestException('El motivo es obligatorio para rechazar');
+    }
+    const { count } = await this.prisma.solicitudCambio.updateMany({
+      where: { id, estado: EstadoSolicitud.PENDIENTE },
+      data: {
+        estado: EstadoSolicitud.RECHAZADA,
+        motivoRechazo: motivo,
+        revisadoPorId: adminId,
+        revisadoEn: new Date(),
+      },
+    });
+    if (count === 0) {
+      const existe = await this.prisma.solicitudCambio.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!existe) throw new NotFoundException('Solicitud no encontrada');
+      throw new ConflictException('La solicitud ya no está pendiente');
+    }
+
+    const vista = await this.vistaAdmin(id);
+    await this.notifications.notify(
+      vista.solicitanteId,
+      {
+        tipo: 'SOLICITUD_RECHAZADA',
+        contenido:
+          vista.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+            ? `Se rechazó el cambio de rubro de tu pedido "${vista.pedido?.titulo}": ${motivo}`
+            : `Se rechazó el cambio de tus oficios: ${motivo}`,
+        ...(vista.pedidoId && { pedidoId: vista.pedidoId }),
+      },
+      adminId,
+    );
+    return vista;
+  }
+
+  private async vistaAdmin(id: string) {
+    const fila = await this.prisma.solicitudCambio.findUniqueOrThrow({
+      where: { id },
+      select: SOLICITUD_ADMIN_SELECT,
+    });
+    const [vista] = await conNombresDeCategorias(this.prisma, [fila]);
+    return vista;
+  }
+}
