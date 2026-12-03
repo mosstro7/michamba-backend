@@ -1,5 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EstadoPedido, EstadoPropuesta, Rol } from '@prisma/client';
+import {
+  EstadoPedido,
+  EstadoPropuesta,
+  EstadoSolicitud,
+  Rol,
+  TipoSolicitud,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -11,6 +17,10 @@ import {
   ESPECIALISTA_PUBLICO_SELECT,
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
+import {
+  conNombresDeCategorias,
+  SOLICITUD_SELECT,
+} from '../solicitudes/solicitudes-vista';
 
 @Injectable()
 export class OrdersService {
@@ -179,13 +189,28 @@ export class OrdersService {
     if (rol === Rol.CLIENTE && pedido.clienteId !== userId) {
       throw new ForbiddenException('No sos el dueño de este pedido');
     }
-    return {
+    const respuesta = {
       ...pedido,
       propuestas: pedido.propuestas.map((p) => ({
         ...p,
         especialista: aplanarEspecialista(p.especialista),
       })),
     };
+    if (rol !== Rol.CLIENTE) return respuesta;
+
+    // Solo para el dueño: su solicitud de cambio de rubro pendiente, o null.
+    const pendiente = await this.prisma.solicitudCambio.findFirst({
+      where: {
+        pedidoId: id,
+        tipo: TipoSolicitud.CAMBIO_RUBRO_PEDIDO,
+        estado: EstadoSolicitud.PENDIENTE,
+      },
+      select: SOLICITUD_SELECT,
+    });
+    const [solicitudPendiente = null] = pendiente
+      ? await conNombresDeCategorias(this.prisma, [pendiente])
+      : [];
+    return { ...respuesta, solicitudPendiente };
   }
 
   async finalizar(id: string, clienteId: string, dto: FinalizeOrderDto) {

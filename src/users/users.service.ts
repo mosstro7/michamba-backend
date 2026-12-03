@@ -5,14 +5,18 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Rol } from '@prisma/client';
+import { EstadoSolicitud, Prisma, Rol, TipoSolicitud } from '@prisma/client';
 import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { OFICIOS_SELECT } from './usuario-publico';
-import { mismoConjunto } from '../solicitudes/solicitudes-vista';
+import {
+  conNombresDeCategorias,
+  mismoConjunto,
+  SOLICITUD_SELECT,
+} from '../solicitudes/solicitudes-vista';
 
 export const FOTO_MAX_BYTES = 5 * MB;
 export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
@@ -119,15 +123,27 @@ export class UsersService {
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const { plan, usadas, limite, proximaLiberacion } = await calcularCupo(
-      this.prisma,
-      userId,
-    );
+    const [{ plan, usadas, limite, proximaLiberacion }, pendiente] =
+      await Promise.all([
+        calcularCupo(this.prisma, userId),
+        this.prisma.solicitudCambio.findFirst({
+          where: {
+            solicitanteId: userId,
+            tipo: TipoSolicitud.CAMBIO_OFICIOS,
+            estado: EstadoSolicitud.PENDIENTE,
+          },
+          select: SOLICITUD_SELECT,
+        }),
+      ]);
+    const [solicitudOficios = null] = pendiente
+      ? await conNombresDeCategorias(this.prisma, [pendiente])
+      : [];
     return {
       ...respuesta,
       ...datosDeEspecialista(fotoUrl ?? null, perfil),
       plan,
       cupo: { usadas, limite, proximaLiberacion },
+      solicitudOficios,
     };
   }
 
