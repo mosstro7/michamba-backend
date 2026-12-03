@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   PayloadTooLargeException,
 } from '@nestjs/common';
@@ -122,7 +123,12 @@ const crearPrismaMock = () => {
     perfilEspecialista: {
       upsert: jest.fn().mockResolvedValue({ id: 'perfil-1' }),
     },
-    especialistaCategoria: { deleteMany: jest.fn(), createMany: jest.fn() },
+    especialistaCategoria: {
+      // Por defecto sin oficios cargados (primera carga).
+      findMany: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn(),
+      createMany: jest.fn(),
+    },
   };
   const prisma = {
     ...tx,
@@ -221,6 +227,59 @@ describe('UsersService.updateMe (oficios)', () => {
       data: { telefono: '1111', barrio: 'Palermo' },
     });
     expect(mock.tx.perfilEspecialista.upsert).not.toHaveBeenCalled();
+  });
+
+  describe('decisión 7: oficios ya cargados necesitan aprobación', () => {
+    it('sin oficios: la primera carga se aplica directo', async () => {
+      mock.tx.categoria.findMany.mockResolvedValue([{ id: 'c1' }]);
+
+      await service.updateMe('u1', Rol.ESPECIALISTA, { categoriaIds: ['c1'] });
+
+      expect(mock.tx.especialistaCategoria.createMany).toHaveBeenCalledWith({
+        data: [{ especialistaId: 'perfil-1', categoriaId: 'c1' }],
+      });
+    });
+
+    it('misma lista (en otro orden): 200 sin tocar los oficios, y aplica el resto', async () => {
+      mock.tx.especialistaCategoria.findMany.mockResolvedValue([
+        { categoriaId: 'c1' },
+        { categoriaId: 'c2' },
+      ]);
+      mock.tx.categoria.findMany.mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]);
+
+      await service.updateMe('u1', Rol.ESPECIALISTA, {
+        categoriaIds: ['c2', 'c1'],
+        telefono: '2222',
+      });
+
+      expect(mock.tx.usuario.update).toHaveBeenCalledWith({
+        where: { id: 'u1' },
+        data: { telefono: '2222' },
+      });
+      expect(mock.tx.especialistaCategoria.deleteMany).not.toHaveBeenCalled();
+      expect(mock.tx.especialistaCategoria.createMany).not.toHaveBeenCalled();
+    });
+
+    it('lista distinta: 409 OFICIOS_REQUIEREN_APROBACION y no aplica nada del body', async () => {
+      mock.tx.especialistaCategoria.findMany.mockResolvedValue([
+        { categoriaId: 'c1' },
+      ]);
+      mock.tx.categoria.findMany.mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]);
+
+      const promesa = service.updateMe('u1', Rol.ESPECIALISTA, {
+        categoriaIds: ['c1', 'c2'],
+        telefono: '3333',
+        descripcion: 'nueva',
+      });
+
+      await expect(promesa).rejects.toBeInstanceOf(ConflictException);
+      await expect(promesa).rejects.toMatchObject({
+        response: { code: 'OFICIOS_REQUIEREN_APROBACION' },
+      });
+      expect(mock.tx.usuario.update).not.toHaveBeenCalled();
+      expect(mock.tx.perfilEspecialista.upsert).not.toHaveBeenCalled();
+      expect(mock.tx.especialistaCategoria.deleteMany).not.toHaveBeenCalled();
+    });
   });
 
   it('especialidad se sigue aceptando y no toca los oficios', async () => {

@@ -5,6 +5,12 @@ import {
   TipoSolicitud,
 } from '@prisma/client';
 
+/** true si las dos listas de ids tienen los mismos elementos (sin importar el orden). */
+export const mismoConjunto = (a: string[], b: string[]) => {
+  const sa = new Set(a);
+  return sa.size === new Set(b).size && b.every((id) => sa.has(id));
+};
+
 /** Campos de una solicitud que se devuelven al solicitante. */
 export const SOLICITUD_SELECT = {
   id: true,

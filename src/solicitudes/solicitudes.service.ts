@@ -17,14 +17,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CrearSolicitudDto } from './dto/solicitudes.dto';
 import {
   conNombresDeCategorias,
+  mismoConjunto,
   SOLICITUD_ADMIN_SELECT,
   SOLICITUD_SELECT,
 } from './solicitudes-vista';
-
-const mismoConjunto = (a: string[], b: string[]) => {
-  const sa = new Set(a);
-  return sa.size === new Set(b).size && b.every((id) => sa.has(id));
-};
 
 const yaPendiente = (tipo: TipoSolicitud) =>
   new ConflictException({
