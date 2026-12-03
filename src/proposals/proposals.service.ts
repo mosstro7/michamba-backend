@@ -11,6 +11,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 import { calcularCupo, formatearFechaAR, VENTANA_CUPO_DIAS } from './cupo';
+import {
+  aplanarEspecialista,
+  OFICIOS_SELECT,
+  USUARIO_PUBLICO_SELECT,
+} from '../users/usuario-publico';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
@@ -134,7 +139,7 @@ export class ProposalsService {
       throw new ForbiddenException('Solo el dueño del pedido puede ver sus propuestas');
     }
 
-    return this.prisma.propuesta.findMany({
+    const propuestas = await this.prisma.propuesta.findMany({
       where: { pedidoId: orderId },
       select: {
         id: true,
@@ -146,16 +151,35 @@ export class ProposalsService {
         createdAt: true,
         especialista: {
           select: {
-            id: true,
-            nombre: true,
-            apellido: true,
-            perfil: { select: { ratingPromedio: true, descripcion: true } },
+            ...USUARIO_PUBLICO_SELECT,
+            perfil: {
+              select: {
+                ratingPromedio: true,
+                descripcion: true,
+                categorias: OFICIOS_SELECT,
+              },
+            },
           },
         },
         versionHistory: VERSION_HISTORY_SELECT,
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // `perfil` conserva { ratingPromedio, descripcion } como antes; los oficios
+    // salen aplanados en `especialista.oficios`.
+    return propuestas.map(({ especialista, ...p }) => ({
+      ...p,
+      especialista: {
+        ...aplanarEspecialista(especialista),
+        perfil: especialista.perfil
+          ? {
+              ratingPromedio: especialista.perfil.ratingPromedio,
+              descripcion: especialista.perfil.descripcion,
+            }
+          : null,
+      },
+    }));
   }
 
   async findMine(especialistaId: string) {
@@ -178,7 +202,7 @@ export class ProposalsService {
             descripcion: true,
             estado: true,
             categoria: { select: { id: true, nombre: true } },
-            cliente: { select: { id: true, nombre: true, apellido: true } },
+            cliente: { select: USUARIO_PUBLICO_SELECT },
           },
         },
       },

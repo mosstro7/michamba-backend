@@ -5,6 +5,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
+import {
+  aplanarEspecialista,
+  ESPECIALISTA_PUBLICO_SELECT,
+  USUARIO_PUBLICO_SELECT,
+} from '../users/usuario-publico';
 
 @Injectable()
 export class OrdersService {
@@ -68,7 +73,7 @@ export class OrdersService {
       where: { id },
       include: {
         categoria: { select: { id: true, nombre: true } },
-        cliente: { select: { id: true, nombre: true } },
+        cliente: { select: USUARIO_PUBLICO_SELECT },
         propuestas: {
           select: {
             id: true,
@@ -78,7 +83,7 @@ export class OrdersService {
             estado: true,
             version: true,
             createdAt: true,
-            especialista: { select: { id: true, nombre: true, apellido: true } },
+            especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
             versionHistory: {
               orderBy: { version: 'desc' as const },
               select: { version: true, precio: true, mensaje: true, creadoEn: true },
@@ -89,7 +94,13 @@ export class OrdersService {
       },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
-    return pedido;
+    return {
+      ...pedido,
+      propuestas: pedido.propuestas.map((p) => ({
+        ...p,
+        especialista: aplanarEspecialista(p.especialista),
+      })),
+    };
   }
 
   async finalizar(id: string, clienteId: string, dto: FinalizeOrderDto) {

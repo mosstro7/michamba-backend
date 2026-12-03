@@ -10,6 +10,7 @@ import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
+import { OFICIOS_SELECT } from './usuario-publico';
 
 export const FOTO_MAX_BYTES = 5 * MB;
 export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
@@ -21,10 +22,7 @@ const PERFIL_SELECT = {
   especialidad: true,
   experiencia: true,
   docVerificado: true,
-  categorias: {
-    select: { categoria: { select: { id: true, nombre: true } } },
-    orderBy: { categoria: { nombre: 'asc' } },
-  },
+  categorias: OFICIOS_SELECT,
 } satisfies Prisma.PerfilEspecialistaSelect;
 
 type PerfilSeleccionado = Prisma.PerfilEspecialistaGetPayload<{
