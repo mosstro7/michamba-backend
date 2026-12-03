@@ -23,13 +23,20 @@ const DTO = { orderId: 'ped1', precio: 1000, mensaje: 'Hola' };
 
 const crear = (oficios: string[]) => {
   const prisma = {
-    pedido: { findUnique: jest.fn().mockResolvedValue(PEDIDO) },
+    pedido: {
+      findUnique: jest.fn().mockResolvedValue(PEDIDO),
+      update: jest.fn().mockReturnValue('OP_PEDIDO'),
+    },
     propuesta: {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({ id: 'prop1' }),
       update: jest.fn(),
       updateMany: jest.fn(),
+    },
+    solicitudCambio: {
+      updateMany: jest.fn().mockReturnValue('OP_CANCELAR_SOLICITUD'),
     },
     propuestaVersion: { create: jest.fn() },
     especialistaCategoria: {
@@ -179,5 +186,35 @@ describe('ProposalsService: update() y reactivar() no chequean oficios', () => {
     expect(r).toMatchObject({ version: 2 });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.especialistaCategoria.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// Decisión 10 de Juan: al aceptar una propuesta el pedido deja de estar
+// ABIERTO, y su solicitud de cambio de rubro PENDIENTE se cancela en la misma
+// transacción.
+describe('ProposalsService.accept: auto-cancelación de la solicitud de rubro', () => {
+  it('cancela la solicitud de rubro PENDIENTE del pedido dentro de la transacción', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce({
+      id: 'prop1',
+      pedidoId: 'ped1',
+      especialistaId: 'esp1',
+      estado: EstadoPropuesta.PENDIENTE,
+      pedido: { ...PEDIDO },
+    });
+
+    await service.accept('prop1', 'cli1');
+
+    expect(prisma.solicitudCambio.updateMany).toHaveBeenCalledWith({
+      where: {
+        pedidoId: 'ped1',
+        tipo: 'CAMBIO_RUBRO_PEDIDO',
+        estado: 'PENDIENTE',
+      },
+      data: { estado: 'CANCELADA' },
+    });
+    const operaciones = prisma.$transaction.mock.calls[0][0];
+    expect(operaciones).toContain('OP_PEDIDO');
+    expect(operaciones).toContain('OP_CANCELAR_SOLICITUD');
   });
 });
