@@ -110,6 +110,7 @@ export class UsersService {
       usuario ?? ({} as Partial<NonNullable<typeof usuario>>);
     const respuesta = {
       ...base,
+      fotoUrl: fotoUrl ?? null,
       descripcion: perfil?.descripcion ?? null,
       especialidad: perfil?.especialidad ?? null,
       experiencia: perfil?.experiencia ?? null,
