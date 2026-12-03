@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
+import { AlcanceFeed, FeedOrdersDto } from './dto/feed-orders.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import {
   aplanarEspecialista,
@@ -55,6 +56,80 @@ export class OrdersService {
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  /**
+   * Feed del especialista filtrado por sus oficios. Dos consultas: los oficios
+   * y los pedidos (con `yaPropuse` resuelto en la misma consulta).
+   */
+  async feed(especialistaId: string, dto: FeedOrdersDto) {
+    const alcance: AlcanceFeed = dto.alcance ?? 'mios';
+
+    const filas = await this.prisma.especialistaCategoria.findMany({
+      where: { especialista: { usuarioId: especialistaId } },
+      select: { categoria: { select: { id: true, nombre: true } } },
+      orderBy: { categoria: { nombre: 'asc' } },
+    });
+    const oficios = filas.map((f) => f.categoria);
+    const misIds = new Set(oficios.map((o) => o.id));
+    const sinOficios = oficios.length === 0;
+
+    const pedidas = dto.categoriaIds ?? [];
+    if (pedidas.length > 0) {
+      const invalidas = pedidas.filter((id) =>
+        alcance === 'mios' ? !misIds.has(id) : misIds.has(id),
+      );
+      if (invalidas.length > 0) {
+        throw new BadRequestException(
+          alcance === 'mios'
+            ? `Estas categorías no están entre tus oficios: ${invalidas.join(', ')}`
+            : `Estas categorías son de tus oficios; usá alcance=mios: ${invalidas.join(', ')}`,
+        );
+      }
+    }
+
+    if (alcance === 'mios' && sinOficios) {
+      return { alcance, oficios, sinOficios, pedidos: [] };
+    }
+
+    const categoriaId =
+      alcance === 'mios'
+        ? { in: pedidas.length > 0 ? pedidas : [...misIds] }
+        : pedidas.length > 0
+          ? { in: pedidas }
+          : { notIn: [...misIds] };
+
+    const pedidos = await this.prisma.pedido.findMany({
+      where: {
+        estado: EstadoPedido.ABIERTO,
+        categoriaId,
+        ...(dto.barrio && {
+          barrio: { contains: dto.barrio, mode: 'insensitive' },
+        }),
+      },
+      include: {
+        categoria: { select: { id: true, nombre: true } },
+        cliente: { select: USUARIO_PUBLICO_SELECT },
+        _count: { select: { propuestas: true } },
+        propuestas: {
+          where: { especialistaId },
+          select: { id: true },
+          take: 1,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      alcance,
+      oficios,
+      sinOficios,
+      pedidos: pedidos.map(({ propuestas, ...pedido }) => ({
+        ...pedido,
+        puedeProponer: misIds.has(pedido.categoriaId),
+        yaPropuse: propuestas.length > 0,
+      })),
+    };
   }
 
   findByCliente(clienteId: string) {

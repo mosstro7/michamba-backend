@@ -9,6 +9,7 @@ import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
+import { FeedOrdersDto } from './dto/feed-orders.dto';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
@@ -33,6 +34,18 @@ export class OrdersController {
   @ApiOperation({ summary: 'Listar pedidos abiertos' })
   findAll(@Query() filters: FilterOrdersDto) {
     return this.ordersService.findAll(filters);
+  }
+
+  // Declarado antes de :id para que "feed" no se tome como id de pedido.
+  @Get('feed')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.ESPECIALISTA)
+  @ApiOperation({
+    summary:
+      'Feed del especialista filtrado por sus oficios (alcance mios|otros, categoriaIds CSV, barrio). Devuelve { alcance, oficios, sinOficios, pedidos[] con puedeProponer y yaPropuse }',
+  })
+  feed(@Query() dto: FeedOrdersDto, @CurrentUser() user: { id: string }) {
+    return this.ordersService.feed(user.id, dto);
   }
 
   @Get('mine')
