@@ -3,7 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPropuesta, Prisma } from '@prisma/client';
+import { EstadoPropuesta, Prisma, Rol } from '@prisma/client';
+import { direccionDe } from '../calificaciones/calificaciones.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChatDto } from './dto/create-chat.dto';
@@ -120,7 +121,7 @@ export class ChatService {
     const chat = await this.findChatWithParticipants(chatId);
     this.assertAccess(chat, userId);
 
-    const [chatData, propuesta] = await Promise.all([
+    const [chatData, propuesta, resena] = await Promise.all([
       this.prisma.chat.findUnique({
         where: { id: chatId },
         select: {
@@ -135,10 +136,21 @@ export class ChatService {
           },
         },
       }),
+      // Puede haber más de una propuesta del especialista en el pedido (una
+      // nueva después de retirarse): la del chat es la más reciente.
       this.prisma.propuesta.findFirst({
         where: { pedidoId: chat.pedidoId, especialistaId: chat.especialistaId },
-        select: { id: true, estado: true, precioOferta: true, descripcion: true },
+        select: {
+          id: true,
+          estado: true,
+          precioOferta: true,
+          descripcion: true,
+          desenlace: true,
+          desenlaceEn: true,
+        },
+        orderBy: { createdAt: 'desc' },
       }),
+      this.resenaDelChat(chat, userId),
     ]);
     if (!chatData) throw new NotFoundException('Chat no encontrado');
 
@@ -146,6 +158,48 @@ export class ChatService {
       ...chatData,
       especialista: aplanarEspecialista(chatData.especialista),
       propuesta,
+      resena,
+    };
+  }
+
+  /**
+   * Acceso a reseñar desde el chat, según quién pide. Mira las propuestas del
+   * especialista en el pedido que ya terminaron (con desenlace) y solo las
+   * reseñas en la dirección de quien pide: al cliente nunca le dice si el
+   * especialista lo calificó. null si no hay ningún trabajo terminado.
+   * - disponible: hay una sin reseñar; propuestaId es la última de esas.
+   * - si todas están reseñadas: disponible false, yaCalifique true y
+   *   propuestaId/desenlace de la última.
+   */
+  private async resenaDelChat(
+    chat: { pedidoId: string; clienteId: string; especialistaId: string },
+    userId: string,
+  ) {
+    const direccion = direccionDe(
+      userId === chat.clienteId ? Rol.CLIENTE : Rol.ESPECIALISTA,
+    );
+    const terminadas = await this.prisma.propuesta.findMany({
+      where: {
+        pedidoId: chat.pedidoId,
+        especialistaId: chat.especialistaId,
+        desenlace: { not: null },
+      },
+      select: {
+        id: true,
+        desenlace: true,
+        calificaciones: { where: { direccion }, select: { id: true } },
+      },
+      orderBy: { desenlaceEn: 'desc' },
+    });
+    if (terminadas.length === 0) return null;
+
+    const sinCalificar = terminadas.find((p) => p.calificaciones.length === 0);
+    const elegida = sinCalificar ?? terminadas[0];
+    return {
+      disponible: Boolean(sinCalificar),
+      propuestaId: elegida.id,
+      desenlace: elegida.desenlace,
+      yaCalifique: !sinCalificar,
     };
   }
 
@@ -169,6 +223,7 @@ export class ChatService {
     const propuesta = await this.prisma.propuesta.findFirst({
       where: { pedidoId: chat.pedidoId, especialistaId: chat.especialistaId },
       select: { estado: true },
+      orderBy: { createdAt: 'desc' },
     });
     return propuesta?.estado === EstadoPropuesta.RECHAZADA;
   }
