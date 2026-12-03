@@ -18,6 +18,13 @@ const crear = (oficios: { id: string; nombre: string }[] = []) => {
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
     },
+    solicitudCambio: { findFirst: jest.fn().mockResolvedValue(null) },
+    categoria: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'cat-carp', nombre: 'Carpintería' },
+        { id: 'cat-plom', nombre: 'Plomería' },
+      ]),
+    },
   };
   const service = new OrdersService(
     prisma as unknown as PrismaService,
@@ -195,5 +202,55 @@ describe('OrdersService.findOne: privacidad', () => {
 
     expect(opcionesDePropuestas(prisma).where).toBeUndefined();
     expect(r.propuestas).toHaveLength(1);
+  });
+});
+
+describe('OrdersService.findOne: solicitudPendiente', () => {
+  const PEDIDO = { id: 'ped1', clienteId: 'cli1', propuestas: [] };
+
+  it('el dueño ve su solicitud de rubro pendiente con nombres de categorías', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+    prisma.solicitudCambio.findFirst.mockResolvedValue({
+      id: 'sol1',
+      tipo: 'CAMBIO_RUBRO_PEDIDO',
+      categoriasActuales: ['cat-carp'],
+      categoriasPropuestas: ['cat-plom'],
+    });
+
+    const r = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
+
+    expect(prisma.solicitudCambio.findFirst.mock.calls[0][0].where).toEqual({
+      pedidoId: 'ped1',
+      tipo: 'CAMBIO_RUBRO_PEDIDO',
+      estado: 'PENDIENTE',
+    });
+    expect(r).toMatchObject({
+      solicitudPendiente: {
+        id: 'sol1',
+        propuestas: [{ id: 'cat-plom', nombre: 'Plomería' }],
+      },
+    });
+  });
+
+  it('el dueño sin solicitud pendiente recibe null', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    const r = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
+
+    expect(r).toMatchObject({ solicitudPendiente: null });
+  });
+
+  it('especialista y admin no reciben el campo', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(PEDIDO);
+
+    const esp = await service.findOne('ped1', 'esp1', Rol.ESPECIALISTA);
+    const adm = await service.findOne('ped1', 'adm1', Rol.ADMIN);
+
+    expect(esp).not.toHaveProperty('solicitudPendiente');
+    expect(adm).not.toHaveProperty('solicitudPendiente');
+    expect(prisma.solicitudCambio.findFirst).not.toHaveBeenCalled();
   });
 });

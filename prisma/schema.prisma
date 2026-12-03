@@ -50,6 +50,18 @@ enum EstadoVerificacion {
   RECHAZADO
 }
 
+enum TipoSolicitud {
+  CAMBIO_RUBRO_PEDIDO
+  CAMBIO_OFICIOS
+}
+
+enum EstadoSolicitud {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  CANCELADA
+}
+
 model Usuario {
   id           String   @id @default(cuid())
   nombre       String
@@ -80,6 +92,7 @@ model Usuario {
   calificacionesComoCliente      Calificacion[] @relation("CalificacionesComoCliente")
   calificacionesComoEspecialista Calificacion[] @relation("CalificacionesComoEspecialista")
   adjuntosVerificacion           AdjuntoVerificacion[]
+  solicitudesCambio              SolicitudCambio[]
 
   @@map("usuarios")
 }
@@ -143,6 +156,7 @@ model Pedido {
   resenas      Resena[]
   reclamos     Reclamo[]
   calificacion Calificacion?
+  solicitudesCambio SolicitudCambio[]
 
   @@map("pedidos")
 }
@@ -305,4 +319,41 @@ model AdjuntoVerificacion {
   @@index([usuarioId])
   @@index([estado])
   @@map("adjuntos_verificacion")
+}
+
+// Solicitudes de cambio que aprueba el admin: rubro de un pedido (CLIENTE) u
+// oficios del especialista. Los dos tipos usan el mismo par de listas de ids de
+// categoría (rubro: lista de un elemento; oficios: lista completa).
+//
+// ATENCIÓN: en la base existen dos índices únicos PARCIALES que Prisma no
+// modela (migración 20261203120000_tanda_h2_solicitudes_cambio):
+//   solicitud_rubro_pendiente_unica   ON ("pedidoId")
+//     WHERE estado = 'PENDIENTE' AND tipo = 'CAMBIO_RUBRO_PEDIDO'
+//   solicitud_oficios_pendiente_unica ON ("solicitanteId")
+//     WHERE estado = 'PENDIENTE' AND tipo = 'CAMBIO_OFICIOS'
+// Garantizan una sola solicitud PENDIENTE por pedido y por especialista.
+// Con Prisma 6 (03/12/2026), `migrate diff --from-schema-datasource` no los
+// propone borrar (dio vacío después de aplicarlos). Si una versión futura de
+// Prisma generara DROP INDEX de ellos, hay que sacar esas líneas a mano.
+model SolicitudCambio {
+  id                   String          @id @default(cuid())
+  tipo                 TipoSolicitud
+  solicitanteId        String
+  pedidoId             String?
+  categoriasActuales   String[]
+  categoriasPropuestas String[]
+  motivo               String?
+  estado               EstadoSolicitud @default(PENDIENTE)
+  motivoRechazo        String?
+  revisadoPorId        String?
+  revisadoEn           DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  solicitante Usuario @relation(fields: [solicitanteId], references: [id], onDelete: Cascade)
+  pedido      Pedido? @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+
+  @@index([estado, createdAt])
+  @@index([solicitanteId])
+  @@map("solicitudes_cambio")
 }

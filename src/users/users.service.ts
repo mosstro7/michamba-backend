@@ -1,16 +1,22 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Rol } from '@prisma/client';
+import { EstadoSolicitud, Prisma, Rol, TipoSolicitud } from '@prisma/client';
 import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { OFICIOS_SELECT } from './usuario-publico';
+import {
+  conNombresDeCategorias,
+  mismoConjunto,
+  SOLICITUD_SELECT,
+} from '../solicitudes/solicitudes-vista';
 
 export const FOTO_MAX_BYTES = 5 * MB;
 export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
@@ -117,15 +123,27 @@ export class UsersService {
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const { plan, usadas, limite, proximaLiberacion } = await calcularCupo(
-      this.prisma,
-      userId,
-    );
+    const [{ plan, usadas, limite, proximaLiberacion }, pendiente] =
+      await Promise.all([
+        calcularCupo(this.prisma, userId),
+        this.prisma.solicitudCambio.findFirst({
+          where: {
+            solicitanteId: userId,
+            tipo: TipoSolicitud.CAMBIO_OFICIOS,
+            estado: EstadoSolicitud.PENDIENTE,
+          },
+          select: SOLICITUD_SELECT,
+        }),
+      ]);
+    const [solicitudOficios = null] = pendiente
+      ? await conNombresDeCategorias(this.prisma, [pendiente])
+      : [];
     return {
       ...respuesta,
       ...datosDeEspecialista(fotoUrl ?? null, perfil),
       plan,
       cupo: { usadas, limite, proximaLiberacion },
+      solicitudOficios,
     };
   }
 
@@ -165,6 +183,31 @@ export class UsersService {
         }
       }
 
+      // Decisión 7 (H2): la PRIMERA carga de oficios se aplica directo; con
+      // oficios ya cargados, una lista distinta necesita aprobación del admin
+      // (POST /solicitudes) y no se aplica nada del body. La misma lista es un
+      // no-op, así el front puede seguir mandándola al guardar el perfil.
+      let aplicarOficios = categoriaIds !== undefined;
+      if (categoriaIds !== undefined) {
+        const actuales = (
+          await tx.especialistaCategoria.findMany({
+            where: { especialista: { usuarioId: userId } },
+            select: { categoriaId: true },
+          })
+        ).map((f) => f.categoriaId);
+        if (actuales.length > 0) {
+          if (!mismoConjunto(actuales, categoriaIds)) {
+            throw new ConflictException({
+              statusCode: 409,
+              code: 'OFICIOS_REQUIEREN_APROBACION',
+              message:
+                'Ya tenés oficios cargados: para cambiarlos mandá una solicitud que revisa el administrador.',
+            });
+          }
+          aplicarOficios = false;
+        }
+      }
+
       if (telefono !== undefined || barrio !== undefined) {
         await tx.usuario.update({
           where: { id: userId },
@@ -189,7 +232,7 @@ export class UsersService {
         select: { id: true },
       });
 
-      if (categoriaIds !== undefined) {
+      if (aplicarOficios && categoriaIds !== undefined) {
         // Reemplazo: la lista enviada pasa a ser la lista completa de oficios.
         await tx.especialistaCategoria.deleteMany({
           where: { especialistaId: perfil.id },

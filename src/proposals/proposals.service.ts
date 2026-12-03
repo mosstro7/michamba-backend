@@ -16,6 +16,7 @@ import {
   OFICIOS_SELECT,
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
+import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
@@ -444,6 +445,9 @@ export class ProposalsService {
         },
         data: { estado: EstadoPropuesta.RECHAZADA },
       }),
+      // Decisión 10: el pedido deja de estar ABIERTO, así que su solicitud de
+      // cambio de rubro pendiente (si hay) se cancela en la misma transacción.
+      cancelarSolicitudRubroPendiente(this.prisma, propuesta.pedidoId),
     ]);
 
     await this.notifications.notify(

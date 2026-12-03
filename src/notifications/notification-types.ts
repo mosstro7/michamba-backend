@@ -12,6 +12,9 @@ export const TIPOS_NOTIFICACION = [
   'CHAT_NUEVO',
   'CHAT_REPORTADO',
   'VERIFICACION_REVISADA',
+  'SOLICITUD_NUEVA',
+  'SOLICITUD_APROBADA',
+  'SOLICITUD_RECHAZADA',
 ] as const;
 
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];

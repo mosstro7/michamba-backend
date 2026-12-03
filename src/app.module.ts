@@ -17,6 +17,7 @@ import { ReportsModule } from './reports/reports.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { VerificacionesModule } from './verificaciones/verificaciones.module';
+import { SolicitudesModule } from './solicitudes/solicitudes.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { VerificacionesModule } from './verificaciones/verificaciones.module';
     FilesModule,
     ReportsModule,
     VerificacionesModule,
+    SolicitudesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -30,7 +30,7 @@ export class UpdateMeDto {
   @ApiPropertyOptional({
     type: [String],
     description:
-      'Oficios del especialista (ids de Categoria). Reemplaza la lista completa; [] la deja vacía. Solo ESPECIALISTA.',
+      'Oficios del especialista (ids de Categoria). Solo ESPECIALISTA. Sin oficios cargados: primera carga, reemplaza la lista completa al instante. Con oficios cargados: la misma lista no cambia nada; una distinta da 409 OFICIOS_REQUIEREN_APROBACION y no aplica nada del body (usar POST /solicitudes).',
   })
   @IsArray()
   @ArrayUnique()
