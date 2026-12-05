@@ -294,17 +294,17 @@ model Reporte {
 model Calificacion {
   id             String   @id @default(cuid())
   pedidoId       String
-  propuestaId    String?
+  propuestaId    String
   clienteId      String
   especialistaId String
-  direccion      DireccionCalificacion @default(CLIENTE_A_ESPECIALISTA)
-  desenlace      DesenlaceTrabajo      @default(FINALIZADO)
+  direccion      DireccionCalificacion
+  desenlace      DesenlaceTrabajo
   puntuacion     Int
   comentario     String?
   creadoEn       DateTime @default(now())
 
   pedido       Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  propuesta    Propuesta? @relation(fields: [propuestaId], references: [id], onDelete: Cascade)
+  propuesta    Propuesta  @relation(fields: [propuestaId], references: [id], onDelete: Cascade)
   cliente      Usuario    @relation("CalificacionesComoCliente", fields: [clienteId], references: [id])
   especialista Usuario    @relation("CalificacionesComoEspecialista", fields: [especialistaId], references: [id])
 
