@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  DesenlaceTrabajo,
+  DireccionCalificacion,
   EstadoPedido,
   EstadoPropuesta,
   EstadoSolicitud,
@@ -21,6 +23,11 @@ import {
   conNombresDeCategorias,
   SOLICITUD_SELECT,
 } from '../solicitudes/solicitudes-vista';
+import {
+  reputacionDeClientes,
+  reputacionDeEspecialistas,
+  SIN_CALIFICACIONES,
+} from '../calificaciones/reputacion';
 
 @Injectable()
 export class OrdersService {
@@ -130,12 +137,23 @@ export class OrdersService {
       orderBy: { createdAt: 'desc' },
     });
 
+    // El feed lo ve solo un ESPECIALISTA: puede llevar la reputación del cliente.
+    const reputaciones = await reputacionDeClientes(
+      this.prisma,
+      pedidos.map((p) => p.clienteId),
+    );
+
     return {
       alcance,
       oficios,
       sinOficios,
       pedidos: pedidos.map(({ propuestas, ...pedido }) => ({
         ...pedido,
+        cliente: {
+          ...pedido.cliente,
+          calificacion:
+            reputaciones.get(pedido.clienteId) ?? SIN_CALIFICACIONES,
+        },
         puedeProponer: misIds.has(pedido.categoriaId),
         yaPropuse: propuestas.length > 0,
       })),
@@ -175,6 +193,8 @@ export class OrdersService {
             estado: true,
             version: true,
             createdAt: true,
+            desenlace: true,
+            desenlaceEn: true,
             especialista: { select: ESPECIALISTA_PUBLICO_SELECT },
             versionHistory: {
               orderBy: { version: 'desc' as const },
@@ -189,11 +209,38 @@ export class OrdersService {
     if (rol === Rol.CLIENTE && pedido.clienteId !== userId) {
       throw new ForbiddenException('No sos el dueño de este pedido');
     }
+    // Reputación: el ESPECIALISTA ve la del cliente; el dueño y el admin, la
+    // de cada especialista. Al CLIENTE nunca le llega cliente.calificacion.
+    const esEspecialista = rol === Rol.ESPECIALISTA;
+    const [repEspecialistas, repClientes] = await Promise.all([
+      esEspecialista
+        ? null
+        : reputacionDeEspecialistas(
+            this.prisma,
+            pedido.propuestas.map((p) => p.especialistaId),
+          ),
+      esEspecialista
+        ? reputacionDeClientes(this.prisma, [pedido.clienteId])
+        : null,
+    ]);
     const respuesta = {
       ...pedido,
+      ...(repClientes && {
+        cliente: {
+          ...pedido.cliente,
+          calificacion:
+            repClientes.get(pedido.clienteId) ?? SIN_CALIFICACIONES,
+        },
+      }),
       propuestas: pedido.propuestas.map((p) => ({
         ...p,
-        especialista: aplanarEspecialista(p.especialista),
+        especialista: {
+          ...aplanarEspecialista(p.especialista),
+          ...(repEspecialistas && {
+            calificacion:
+              repEspecialistas.get(p.especialistaId) ?? SIN_CALIFICACIONES,
+          }),
+        },
       })),
     };
     if (rol !== Rol.CLIENTE) return respuesta;
@@ -228,22 +275,29 @@ export class OrdersService {
 
     const propuestaAceptada = await this.prisma.propuesta.findFirst({
       where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
-      select: { especialistaId: true },
+      select: { id: true, especialistaId: true },
     });
     if (!propuestaAceptada) {
       throw new BadRequestException('No hay propuesta aceptada para este pedido');
     }
 
-    const [, calificacion] = await this.prisma.$transaction([
+    const [, , calificacion] = await this.prisma.$transaction([
       this.prisma.pedido.update({
         where: { id },
         data: { estado: EstadoPedido.FINALIZADO },
       }),
+      this.prisma.propuesta.update({
+        where: { id: propuestaAceptada.id },
+        data: { desenlace: DesenlaceTrabajo.FINALIZADO, desenlaceEn: new Date() },
+      }),
       this.prisma.calificacion.create({
         data: {
           pedidoId: id,
+          propuestaId: propuestaAceptada.id,
           clienteId,
           especialistaId: propuestaAceptada.especialistaId,
+          direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+          desenlace: DesenlaceTrabajo.FINALIZADO,
           puntuacion: dto.puntuacion,
           comentario: dto.comentario,
         },
@@ -254,7 +308,7 @@ export class OrdersService {
       propuestaAceptada.especialistaId,
       {
         tipo: 'PEDIDO_FINALIZADO',
-        contenido: `El cliente finalizó el pedido "${pedido.titulo}" y te calificó con ${dto.puntuacion} estrellas.`,
+        contenido: `El cliente finalizó el pedido "${pedido.titulo}" y te calificó con ${dto.puntuacion} estrellas. Podés calificar al cliente desde el chat.`,
         pedidoId: id,
       },
       clienteId,
@@ -280,20 +334,36 @@ export class OrdersService {
 
       const propuestaAceptada = await this.prisma.propuesta.findFirst({
         where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
-        select: { especialistaId: true },
+        select: { id: true, especialistaId: true },
       });
 
-      await this.prisma.pedido.update({
-        where: { id },
-        data: { estado: EstadoPedido.CANCELADO },
-      });
+      // La propuesta aceptada pasa a CANCELADA con su desenlace, en la misma
+      // transacción que el pedido (antes quedaba ACEPTADA con el pedido CANCELADO).
+      await this.prisma.$transaction([
+        this.prisma.pedido.update({
+          where: { id },
+          data: { estado: EstadoPedido.CANCELADO },
+        }),
+        ...(propuestaAceptada
+          ? [
+              this.prisma.propuesta.update({
+                where: { id: propuestaAceptada.id },
+                data: {
+                  estado: EstadoPropuesta.CANCELADA,
+                  desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
+                  desenlaceEn: new Date(),
+                },
+              }),
+            ]
+          : []),
+      ]);
 
       if (propuestaAceptada) {
         await this.notifications.notify(
           propuestaAceptada.especialistaId,
           {
             tipo: 'PEDIDO_CANCELADO',
-            contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}"`,
+            contenido: `El cliente canceló el pedido "${pedido.titulo}". Motivo: "${motivo}". Podés dejar una reseña desde el chat.`,
             pedidoId: id,
           },
           userId,
@@ -319,7 +389,11 @@ export class OrdersService {
       }),
       this.prisma.propuesta.update({
         where: { id: propuestaAceptada.id },
-        data: { estado: EstadoPropuesta.RETIRADA },
+        data: {
+          estado: EstadoPropuesta.RETIRADA,
+          desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
+          desenlaceEn: new Date(),
+        },
       }),
     ]);
 
@@ -327,7 +401,7 @@ export class OrdersService {
       pedido.clienteId,
       {
         tipo: 'PEDIDO_CANCELADO',
-        contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}"`,
+        contenido: `El especialista canceló el trabajo en "${pedido.titulo}". Motivo: "${motivo}". Podés dejar una reseña desde el chat.`,
         pedidoId: id,
       },
       userId,

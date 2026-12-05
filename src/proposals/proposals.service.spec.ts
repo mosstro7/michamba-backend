@@ -39,6 +39,7 @@ const crear = (oficios: string[]) => {
       updateMany: jest.fn().mockReturnValue('OP_CANCELAR_SOLICITUD'),
     },
     propuestaVersion: { create: jest.fn() },
+    calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
     especialistaCategoria: {
       findMany: jest
         .fn()
@@ -216,5 +217,129 @@ describe('ProposalsService.accept: auto-cancelación de la solicitud de rubro', 
     const operaciones = prisma.$transaction.mock.calls[0][0];
     expect(operaciones).toContain('OP_PEDIDO');
     expect(operaciones).toContain('OP_CANCELAR_SOLICITUD');
+  });
+});
+
+// Tanda R (decisión de Juan): la propuesta de la que el especialista se retiró
+// después de ser aceptado queda "abandonada"; puede mandar una propuesta nueva.
+describe('ProposalsService: propuestas con desenlace', () => {
+  const PREMIUM = {
+    plan: 'PREMIUM',
+    usadas: 0,
+    limite: null,
+    proximaLiberacion: null,
+  };
+  const ABANDONADA = {
+    id: 'prop1',
+    especialistaId: 'esp1',
+    pedidoId: 'ped1',
+    descripcion: 'Hola',
+    precioOferta: 1000,
+    estado: EstadoPropuesta.RETIRADA,
+    desenlace: 'ESPECIALISTA_SE_RETIRO',
+    version: 1,
+    pedido: { clienteId: 'cli1', titulo: 'Prueba', estado: EstadoPedido.ABIERTO },
+  };
+
+  it('create: el duplicado solo cuenta propuestas sin desenlace', async () => {
+    (calcularCupo as jest.Mock).mockResolvedValue(PREMIUM);
+    const { prisma, service } = crear(['cat-carp']);
+
+    await service.create(DTO, 'esp1');
+
+    expect(prisma.propuesta.findFirst.mock.calls[0][0].where).toEqual({
+      pedidoId: 'ped1',
+      especialistaId: 'esp1',
+      desenlace: null,
+    });
+    expect(prisma.propuesta.create).toHaveBeenCalledTimes(1);
+    expect(calcularCupo).toHaveBeenCalled();
+  });
+
+  it('reactivar una abandonada: 409 PROPUESTA_ABANDONADA', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+    prisma.propuesta.findUnique.mockResolvedValue(ABANDONADA);
+
+    const e = await capturar(service.reactivar('prop1', 'esp1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'PROPUESTA_ABANDONADA' });
+    expect(prisma.propuesta.updateMany.mock.calls[0][0].where).toMatchObject({
+      desenlace: null,
+    });
+  });
+
+  it('editar una abandonada: 409 PROPUESTA_ABANDONADA sin escribir', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValue(ABANDONADA);
+
+    const e = await capturar(
+      service.update('prop1', 'esp1', Rol.ESPECIALISTA, { precio: 2000 }),
+    );
+
+    expect(e.getResponse()).toMatchObject({ code: 'PROPUESTA_ABANDONADA' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('accept de una propuesta con desenlace: 409 PROPUESTA_ABANDONADA', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValue({
+      ...ABANDONADA,
+      estado: EstadoPropuesta.PENDIENTE,
+      pedido: { ...PEDIDO },
+    });
+
+    const e = await capturar(service.accept('prop1', 'cli1'));
+
+    expect(e.getResponse()).toMatchObject({ code: 'PROPUESTA_ABANDONADA' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('la retirada estando PENDIENTE (sin desenlace) se sigue reactivando', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 1 });
+    prisma.propuesta.findUnique.mockResolvedValue({
+      ...ABANDONADA,
+      desenlace: null,
+      estado: EstadoPropuesta.PENDIENTE,
+    });
+
+    const r = await service.reactivar('prop1', 'esp1');
+
+    expect(r).toMatchObject({ estado: EstadoPropuesta.PENDIENTE });
+  });
+});
+
+describe('ProposalsService.findByOrder: reputación del especialista', () => {
+  it('ratingPromedio sale del promedio calculado (o 0) y suma calificacion', async () => {
+    const { prisma, service } = crear([]);
+    const fila = (especialistaId: string) => ({
+      id: `p-${especialistaId}`,
+      especialistaId,
+      especialista: {
+        id: especialistaId,
+        perfil: { descripcion: 'x', categorias: [] },
+      },
+    });
+    prisma.pedido.findUnique.mockResolvedValue({ clienteId: 'cli1' });
+    prisma.propuesta.findMany.mockResolvedValue([fila('e1'), fila('e2')]);
+    prisma.calificacion.groupBy.mockResolvedValue([
+      { especialistaId: 'e1', _avg: { puntuacion: 4.5 }, _count: { _all: 2 } },
+    ]);
+
+    const r = (await service.findByOrder('ped1', 'cli1', Rol.CLIENTE)) as unknown as {
+      especialista: unknown;
+    }[];
+
+    expect(prisma.calificacion.groupBy).toHaveBeenCalledTimes(1);
+    expect(r[0].especialista).toMatchObject({
+      calificacion: { promedio: 4.5, cantidad: 2 },
+      perfil: { ratingPromedio: 4.5, descripcion: 'x' },
+    });
+    expect(r[1].especialista).toMatchObject({
+      calificacion: { promedio: null, cantidad: 0 },
+      perfil: { ratingPromedio: 0 },
+    });
   });
 });

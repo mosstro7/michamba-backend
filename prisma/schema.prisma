@@ -25,6 +25,21 @@ enum EstadoPropuesta {
   ACEPTADA
   RECHAZADA
   RETIRADA
+  CANCELADA // el cliente canceló el pedido con la propuesta ya aceptada
+}
+
+// Quién escribió la calificación (cada propuesta tiene un solo cliente y un solo especialista).
+enum DireccionCalificacion {
+  CLIENTE_A_ESPECIALISTA
+  ESPECIALISTA_A_CLIENTE
+}
+
+// Cómo terminó una relación ACEPTADA. Se guarda en la propuesta al pasar y la
+// calificación lo copia como badge al crearse (no se recalcula).
+enum DesenlaceTrabajo {
+  FINALIZADO
+  CANCELADO_POR_CLIENTE
+  ESPECIALISTA_SE_RETIRO
 }
 
 enum Plan {
@@ -155,7 +170,7 @@ model Pedido {
   chats        Chat[]
   resenas      Resena[]
   reclamos     Reclamo[]
-  calificacion Calificacion?
+  calificaciones Calificacion[]
   solicitudesCambio SolicitudCambio[]
 
   @@map("pedidos")
@@ -170,10 +185,14 @@ model Propuesta {
   estado         EstadoPropuesta @default(PENDIENTE)
   version        Int             @default(1)
   createdAt      DateTime        @default(now())
+  // Cómo terminó la relación ACEPTADA; null = nunca aceptada o todavía en curso.
+  desenlace      DesenlaceTrabajo?
+  desenlaceEn    DateTime?
 
   pedido         Pedido              @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   especialista   Usuario             @relation(fields: [especialistaId], references: [id])
   versionHistory PropuestaVersion[]
+  calificaciones Calificacion[]
 
   @@map("propuestas")
 }
@@ -269,19 +288,30 @@ model Reporte {
   @@map("reportes")
 }
 
+// Reseña de un trabajo, en las dos direcciones. Una por propuesta aceptada y
+// por dirección (= por autor). propuestaId es nullable solo hasta la migración 2
+// de la Tanda R, que lo pasa a NOT NULL.
 model Calificacion {
   id             String   @id @default(cuid())
-  pedidoId       String   @unique
+  pedidoId       String
+  propuestaId    String?
   clienteId      String
   especialistaId String
+  direccion      DireccionCalificacion @default(CLIENTE_A_ESPECIALISTA)
+  desenlace      DesenlaceTrabajo      @default(FINALIZADO)
   puntuacion     Int
-  comentario     String
+  comentario     String?
   creadoEn       DateTime @default(now())
 
-  pedido       Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  cliente      Usuario @relation("CalificacionesComoCliente", fields: [clienteId], references: [id])
-  especialista Usuario @relation("CalificacionesComoEspecialista", fields: [especialistaId], references: [id])
+  pedido       Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  propuesta    Propuesta? @relation(fields: [propuestaId], references: [id], onDelete: Cascade)
+  cliente      Usuario    @relation("CalificacionesComoCliente", fields: [clienteId], references: [id])
+  especialista Usuario    @relation("CalificacionesComoEspecialista", fields: [especialistaId], references: [id])
 
+  @@unique([propuestaId, direccion])
+  @@index([pedidoId])
+  @@index([especialistaId, direccion])
+  @@index([clienteId, direccion])
   @@map("calificaciones")
 }
 

@@ -5,7 +5,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoSolicitud, Prisma, Rol, TipoSolicitud } from '@prisma/client';
+import {
+  DesenlaceTrabajo,
+  DireccionCalificacion,
+  EstadoSolicitud,
+  Prisma,
+  Rol,
+  TipoSolicitud,
+} from '@prisma/client';
+import { redondear1 } from '../calificaciones/reputacion';
 import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -267,23 +275,35 @@ export class UsersService {
       throw new NotFoundException('Especialista no encontrado');
     }
 
-    const calificaciones = await this.prisma.calificacion.findMany({
-      where: { especialistaId: id },
-      select: {
-        puntuacion: true,
-        comentario: true,
-        creadoEn: true,
-        cliente: { select: { nombre: true, apellido: true } },
-      },
-      orderBy: { creadoEn: 'desc' },
-    });
-
-    const totalTrabajos = calificaciones.length;
-    const promedioPuntuacion =
-      totalTrabajos > 0
-        ? calificaciones.reduce((sum, c) => sum + c.puntuacion, 0) /
-          totalTrabajos
-        : null;
+    // Solo las reseñas cliente→especialista: las que escribe el especialista
+    // sobre clientes nunca se muestran acá (el endpoint es público).
+    const where = {
+      especialistaId: id,
+      direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+    };
+    const [calificaciones, agregado, totalTrabajosFinalizados] =
+      await Promise.all([
+        this.prisma.calificacion.findMany({
+          where,
+          select: {
+            puntuacion: true,
+            comentario: true,
+            desenlace: true,
+            creadoEn: true,
+            cliente: { select: { nombre: true, apellido: true } },
+          },
+          orderBy: { creadoEn: 'desc' },
+        }),
+        this.prisma.calificacion.aggregate({
+          where,
+          _avg: { puntuacion: true },
+          _count: { _all: true },
+        }),
+        this.prisma.calificacion.count({
+          where: { ...where, desenlace: DesenlaceTrabajo.FINALIZADO },
+        }),
+      ]);
+    const promedioPuntuacion = agregado._avg.puntuacion;
 
     return {
       id: usuario.id,
@@ -293,14 +313,16 @@ export class UsersService {
       especialidad: usuario.perfil?.especialidad ?? null,
       experiencia: usuario.perfil?.experiencia ?? null,
       ...datosDeEspecialista(usuario.fotoUrl, usuario.perfil),
-      totalTrabajosFinalizados: totalTrabajos,
+      // Trabajos finalizados (no cuenta los cortes); la cantidad total de
+      // reseñas, con las de cortes, va en cantidadCalificaciones.
+      totalTrabajosFinalizados,
+      cantidadCalificaciones: agregado._count._all,
       promedioPuntuacion:
-        promedioPuntuacion !== null
-          ? Math.round(promedioPuntuacion * 10) / 10
-          : null,
+        promedioPuntuacion !== null ? redondear1(promedioPuntuacion) : null,
       calificaciones: calificaciones.map((c) => ({
         puntuacion: c.puntuacion,
         comentario: c.comentario,
+        desenlace: c.desenlace,
         creadoEn: c.creadoEn,
         cliente: c.cliente,
       })),

@@ -291,3 +291,57 @@ describe('UsersService.updateMe (oficios)', () => {
     expect(mock.tx.especialistaCategoria.deleteMany).not.toHaveBeenCalled();
   });
 });
+
+describe('UsersService.getEspecialistaPerfil: calificaciones', () => {
+  it('solo cliente→especialista, con badge, cantidad y trabajos finalizados aparte', async () => {
+    const prisma = {
+      usuario: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'esp1',
+          nombre: 'Eva',
+          apellido: 'P',
+          rol: Rol.ESPECIALISTA,
+          fotoUrl: null,
+          perfil: null,
+        }),
+      },
+      calificacion: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            puntuacion: 4,
+            comentario: null,
+            desenlace: 'CANCELADO_POR_CLIENTE',
+            creadoEn: new Date('2026-12-03T00:00:00Z'),
+            cliente: { nombre: 'Ana', apellido: 'B' },
+          },
+        ]),
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _avg: { puntuacion: 4.25 }, _count: { _all: 2 } }),
+        count: jest.fn().mockResolvedValue(1),
+      },
+    };
+    const service = new UsersService(
+      prisma as unknown as PrismaService,
+      {} as CloudinaryService,
+    );
+
+    const r = await service.getEspecialistaPerfil('esp1');
+
+    const where = {
+      especialistaId: 'esp1',
+      direccion: 'CLIENTE_A_ESPECIALISTA',
+    };
+    expect(prisma.calificacion.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(prisma.calificacion.count.mock.calls[0][0].where).toEqual({
+      ...where,
+      desenlace: 'FINALIZADO',
+    });
+    expect(r).toMatchObject({
+      totalTrabajosFinalizados: 1,
+      cantidadCalificaciones: 2,
+      promedioPuntuacion: 4.3,
+      calificaciones: [{ desenlace: 'CANCELADO_POR_CLIENTE', puntuacion: 4 }],
+    });
+  });
+});

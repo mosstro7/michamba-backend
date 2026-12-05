@@ -5,7 +5,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPedido, EstadoPropuesta, Propuesta, Rol } from '@prisma/client';
+import {
+  DesenlaceTrabajo,
+  EstadoPedido,
+  EstadoPropuesta,
+  Propuesta,
+  Rol,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
@@ -17,11 +23,18 @@ import {
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
 import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
+import {
+  reputacionDeEspecialistas,
+  SIN_CALIFICACIONES,
+} from '../calificaciones/reputacion';
 
 const VERSION_HISTORY_SELECT = {
   orderBy: { version: 'desc' as const },
   select: { version: true, precio: true, mensaje: true, creadoEn: true },
 };
+
+// Cómo terminó la relación aceptada (null = nunca aceptada o en curso).
+const DESENLACE_SELECT = { desenlace: true, desenlaceEn: true } as const;
 
 // Forma de la propuesta que devuelven update(), updateEstado() y reactivar().
 const PROPUESTA_SELECT = {
@@ -32,8 +45,22 @@ const PROPUESTA_SELECT = {
   precioOferta: true,
   estado: true,
   version: true,
+  ...DESENLACE_SELECT,
   versionHistory: VERSION_HISTORY_SELECT,
 };
+
+/**
+ * Tanda R (decisión de Juan): la propuesta de la que el especialista se retiró
+ * después de ser aceptado no se reactiva, ni se edita, ni se vuelve a aceptar.
+ * Puede mandar una propuesta NUEVA al mismo pedido.
+ */
+const propuestaAbandonada = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'PROPUESTA_ABANDONADA',
+    message:
+      'Te retiraste de este trabajo después de que te aceptaran: esta propuesta ya no se puede reactivar ni editar. Podés enviar una propuesta nueva.',
+  });
 
 @Injectable()
 export class ProposalsService {
@@ -52,8 +79,11 @@ export class ProposalsService {
       throw new BadRequestException('Solo se pueden enviar propuestas a pedidos abiertos');
     }
 
+    // Solo cuenta como duplicada una propuesta sin desenlace (en curso o
+    // retirada estando PENDIENTE). Si todas las suyas en este pedido ya
+    // terminaron (p. ej. se retiró después de ser aceptado), puede mandar otra.
     const duplicate = await this.prisma.propuesta.findFirst({
-      where: { pedidoId: dto.orderId, especialistaId },
+      where: { pedidoId: dto.orderId, especialistaId, desenlace: null },
     });
     if (duplicate) throw new ConflictException('Ya enviaste una propuesta para este pedido');
 
@@ -111,6 +141,7 @@ export class ProposalsService {
         estado: true,
         version: true,
         createdAt: true,
+        ...DESENLACE_SELECT,
         versionHistory: VERSION_HISTORY_SELECT,
       },
     });
@@ -146,6 +177,7 @@ export class ProposalsService {
           estado: true,
           version: true,
           createdAt: true,
+          ...DESENLACE_SELECT,
           versionHistory: VERSION_HISTORY_SELECT,
         },
         orderBy: { createdAt: 'desc' },
@@ -171,12 +203,12 @@ export class ProposalsService {
         estado: true,
         version: true,
         createdAt: true,
+        ...DESENLACE_SELECT,
         especialista: {
           select: {
             ...USUARIO_PUBLICO_SELECT,
             perfil: {
               select: {
-                ratingPromedio: true,
                 descripcion: true,
                 categorias: OFICIOS_SELECT,
               },
@@ -188,20 +220,31 @@ export class ProposalsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // `perfil` conserva { ratingPromedio, descripcion } como antes; los oficios
-    // salen aplanados en `especialista.oficios`.
-    return propuestas.map(({ especialista, ...p }) => ({
-      ...p,
-      especialista: {
-        ...aplanarEspecialista(especialista),
-        perfil: especialista.perfil
-          ? {
-              ratingPromedio: especialista.perfil.ratingPromedio,
-              descripcion: especialista.perfil.descripcion,
-            }
-          : null,
-      },
-    }));
+    const reputaciones = await reputacionDeEspecialistas(
+      this.prisma,
+      propuestas.map((p) => p.especialistaId),
+    );
+
+    // `perfil` conserva { ratingPromedio, descripcion } como antes, pero
+    // ratingPromedio sale del promedio calculado (o 0): la columna nunca se
+    // escribió. La reputación completa va en `especialista.calificacion`.
+    return propuestas.map(({ especialista, ...p }) => {
+      const calificacion =
+        reputaciones.get(p.especialistaId) ?? SIN_CALIFICACIONES;
+      return {
+        ...p,
+        especialista: {
+          ...aplanarEspecialista(especialista),
+          calificacion,
+          perfil: especialista.perfil
+            ? {
+                ratingPromedio: calificacion.promedio ?? 0,
+                descripcion: especialista.perfil.descripcion,
+              }
+            : null,
+        },
+      };
+    });
   }
 
   async findMine(especialistaId: string) {
@@ -215,6 +258,7 @@ export class ProposalsService {
         estado: true,
         version: true,
         createdAt: true,
+        ...DESENLACE_SELECT,
         versionHistory: VERSION_HISTORY_SELECT,
         pedido: {
           select: {
@@ -245,6 +289,9 @@ export class ProposalsService {
 
     if (propuesta.especialistaId !== userId) {
       throw new ForbiddenException('No sos el autor de esta propuesta');
+    }
+    if (propuesta.desenlace === DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO) {
+      throw propuestaAbandonada();
     }
     if (propuesta.estado === EstadoPropuesta.RECHAZADA) {
       throw new ForbiddenException('No se puede editar una propuesta rechazada');
@@ -314,6 +361,7 @@ export class ProposalsService {
         id: propuestaId,
         especialistaId,
         estado: EstadoPropuesta.RETIRADA,
+        desenlace: null,
         pedido: { estado: EstadoPedido.ABIERTO },
       },
       data: { estado: EstadoPropuesta.PENDIENTE },
@@ -330,6 +378,9 @@ export class ProposalsService {
     if (count === 0) {
       if (!propuesta || propuesta.especialistaId !== especialistaId) {
         throw new NotFoundException('Propuesta no encontrada');
+      }
+      if (propuesta.desenlace === DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO) {
+        throw propuestaAbandonada();
       }
       if (propuesta.pedido.estado !== EstadoPedido.ABIERTO) {
         throw new ConflictException('El pedido ya no está abierto');
@@ -414,6 +465,11 @@ export class ProposalsService {
     }
     if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
       throw new BadRequestException('La propuesta ya fue procesada');
+    }
+    // Defensivo: con reactivar y editar bloqueados, una propuesta con desenlace
+    // no debería volver a PENDIENTE; si pasara, no se acepta dos veces.
+    if (propuesta.desenlace) {
+      throw propuestaAbandonada();
     }
     if (propuesta.pedido.estado !== EstadoPedido.ABIERTO) {
       throw new BadRequestException('El pedido ya no está abierto');
