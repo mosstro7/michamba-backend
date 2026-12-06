@@ -34,6 +34,7 @@ import {
   reputacionDeEspecialistas,
   SIN_CALIFICACIONES,
 } from '../calificaciones/reputacion';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 @Injectable()
 export class OrdersService {
@@ -48,18 +49,29 @@ export class OrdersService {
     });
     if (!categoria) throw new BadRequestException('Categoría no encontrada');
 
-    return this.prisma.pedido.create({
-      data: {
-        clienteId,
-        categoriaId: dto.categoriaId,
-        titulo: dto.titulo,
-        descripcion: dto.descripcion,
-        barrio: dto.barrio,
-        costoAproximado: dto.costoAproximado,
-      },
-      include: {
-        categoria: { select: { id: true, nombre: true } },
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const pedido = await tx.pedido.create({
+        data: {
+          clienteId,
+          categoriaId: dto.categoriaId,
+          titulo: dto.titulo,
+          descripcion: dto.descripcion,
+          barrio: dto.barrio,
+          costoAproximado: dto.costoAproximado,
+        },
+        include: {
+          categoria: { select: { id: true, nombre: true } },
+        },
+      });
+      await registroAuditoria(tx, {
+        actor: { id: clienteId, rol: Rol.CLIENTE },
+        accion: 'PEDIDO_CREADO',
+        entidad: 'PEDIDO',
+        entidadId: pedido.id,
+        pedidoId: pedido.id,
+        metadata: { categoriaId: pedido.categoriaId, barrio: pedido.barrio },
+      });
+      return pedido;
     });
   }
 
@@ -308,7 +320,7 @@ export class OrdersService {
       if (propuestaOk.count === 0) {
         throw new ConflictException('La propuesta aceptada ya no está en curso');
       }
-      return tx.calificacion.create({
+      const creada = await tx.calificacion.create({
         data: {
           pedidoId: id,
           propuestaId: propuestaAceptada.id,
@@ -320,6 +332,39 @@ export class OrdersService {
           comentario: dto.comentario,
         },
       });
+
+      // Dos registros: finalizar y la reseña obligatoria son dos acciones
+      // distintas para el historial (la reseña también existe sola).
+      const actor = { id: clienteId, rol: Rol.CLIENTE };
+      await registroAuditoria(tx, {
+        actor,
+        accion: 'PEDIDO_FINALIZADO',
+        entidad: 'PEDIDO',
+        entidadId: id,
+        pedidoId: id,
+        metadata: {
+          de: EstadoPedido.EN_PROGRESO,
+          a: EstadoPedido.FINALIZADO,
+          propuestaId: propuestaAceptada.id,
+          especialistaId: propuestaAceptada.especialistaId,
+        },
+      });
+      await registroAuditoria(tx, {
+        actor,
+        accion: 'RESENA_CREADA',
+        entidad: 'CALIFICACION',
+        entidadId: creada.id,
+        pedidoId: id,
+        metadata: {
+          propuestaId: propuestaAceptada.id,
+          direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+          desenlace: DesenlaceTrabajo.FINALIZADO,
+          puntuacion: dto.puntuacion,
+          conComentario: Boolean(dto.comentario?.trim()),
+          especialistaId: propuestaAceptada.especialistaId,
+        },
+      });
+      return creada;
     });
 
     await this.notifications.notify(
@@ -370,6 +415,21 @@ export class OrdersService {
             desenlaceEn: new Date(),
           },
           select: { id: true, especialistaId: true },
+        });
+        // Sin el texto del motivo (decisión 5a): queda en la notificación.
+        await registroAuditoria(tx, {
+          actor: { id: userId, rol: Rol.CLIENTE },
+          accion: 'PEDIDO_CANCELADO',
+          entidad: 'PEDIDO',
+          entidadId: id,
+          pedidoId: id,
+          metadata: {
+            de: EstadoPedido.EN_PROGRESO,
+            a: EstadoPedido.CANCELADO,
+            propuestaId: aceptada?.id ?? null,
+            especialistaId: aceptada?.especialistaId ?? null,
+            conMotivo: Boolean(motivo?.trim()),
+          },
         });
         return aceptada;
       });
@@ -422,6 +482,20 @@ export class OrdersService {
       if (propuestaOk.count === 0) {
         throw new ConflictException('Tu propuesta ya no está aceptada');
       }
+      await registroAuditoria(tx, {
+        actor: { id: userId, rol: Rol.ESPECIALISTA },
+        accion: 'TRABAJO_ABANDONADO',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaAceptada.id,
+        pedidoId: id,
+        metadata: {
+          de: EstadoPropuesta.ACEPTADA,
+          a: EstadoPropuesta.RETIRADA,
+          desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
+          pedido: { de: EstadoPedido.EN_PROGRESO, a: EstadoPedido.ABIERTO },
+          conMotivo: Boolean(motivo?.trim()),
+        },
+      });
     });
 
     await this.notifications.notify(

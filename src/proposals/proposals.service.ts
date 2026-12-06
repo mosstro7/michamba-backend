@@ -23,6 +23,7 @@ import {
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
 import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
+import { registroAuditoria } from '../auditoria/auditoria';
 import {
   reputacionDeEspecialistas,
   SIN_CALIFICACIONES,
@@ -122,28 +123,52 @@ export class ProposalsService {
       });
     }
 
-    const creada = await this.prisma.propuesta.create({
-      data: {
-        pedidoId: dto.orderId,
-        especialistaId,
-        descripcion: dto.mensaje,
-        precioOferta: dto.precio,
-        versionHistory: {
-          create: { version: 1, precio: dto.precio, mensaje: dto.mensaje },
+    const creada = await this.prisma.$transaction(async (tx) => {
+      const propuesta = await tx.propuesta.create({
+        data: {
+          pedidoId: dto.orderId,
+          especialistaId,
+          descripcion: dto.mensaje,
+          precioOferta: dto.precio,
+          versionHistory: {
+            create: { version: 1, precio: dto.precio, mensaje: dto.mensaje },
+          },
         },
-      },
-      select: {
-        id: true,
-        especialistaId: true,
-        pedidoId: true,
-        descripcion: true,
-        precioOferta: true,
-        estado: true,
-        version: true,
-        createdAt: true,
-        ...DESENLACE_SELECT,
-        versionHistory: VERSION_HISTORY_SELECT,
-      },
+        select: {
+          id: true,
+          especialistaId: true,
+          pedidoId: true,
+          descripcion: true,
+          precioOferta: true,
+          estado: true,
+          version: true,
+          createdAt: true,
+          ...DESENLACE_SELECT,
+          versionHistory: VERSION_HISTORY_SELECT,
+        },
+      });
+      // Caso c de la Tanda R: propuesta nueva después de haberse retirado de
+      // un trabajo aceptado en el mismo pedido.
+      const abandonos = await tx.propuesta.count({
+        where: {
+          pedidoId: dto.orderId,
+          especialistaId,
+          desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
+        },
+      });
+      await registroAuditoria(tx, {
+        actor: { id: especialistaId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_ENVIADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuesta.id,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          precio: propuesta.precioOferta,
+          version: 1,
+          nuevaTrasAbandono: abandonos > 0,
+        },
+      });
+      return propuesta;
     });
 
     await this.notifications.notify(
@@ -326,6 +351,20 @@ export class ProposalsService {
       this.prisma.propuestaVersion.create({
         data: { propuestaId, version: newVersion, precio: versionPrecio, mensaje: versionMensaje },
       }),
+      // Sin el texto del mensaje (decisión 5a): queda en PropuestaVersion.
+      registroAuditoria(this.prisma, {
+        actor: { id: userId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_EDITADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          version: { de: propuesta.version, a: newVersion },
+          precio: { de: propuesta.precioOferta, a: versionPrecio },
+          cambioMensaje: versionMensaje !== propuesta.descripcion,
+          reactivada,
+        },
+      }),
     ]);
 
     await this.notifications.notify(
@@ -356,15 +395,29 @@ export class ProposalsService {
    * accept() o un cancel() simultáneo sobre el mismo pedido.
    */
   async reactivar(propuestaId: string, especialistaId: string) {
-    const { count } = await this.prisma.propuesta.updateMany({
-      where: {
-        id: propuestaId,
-        especialistaId,
-        estado: EstadoPropuesta.RETIRADA,
-        desenlace: null,
-        pedido: { estado: EstadoPedido.ABIERTO },
-      },
-      data: { estado: EstadoPropuesta.PENDIENTE },
+    // El registro se escribe solo si el UPDATE condicional tocó la fila.
+    const count = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.propuesta.updateManyAndReturn({
+        where: {
+          id: propuestaId,
+          especialistaId,
+          estado: EstadoPropuesta.RETIRADA,
+          desenlace: null,
+          pedido: { estado: EstadoPedido.ABIERTO },
+        },
+        data: { estado: EstadoPropuesta.PENDIENTE },
+        select: { pedidoId: true },
+      });
+      if (r.length === 0) return 0;
+      await registroAuditoria(tx, {
+        actor: { id: especialistaId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_REACTIVADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: r[0].pedidoId,
+        metadata: { de: EstadoPropuesta.RETIRADA, a: EstadoPropuesta.PENDIENTE },
+      });
+      return r.length;
     });
 
     const propuesta = await this.prisma.propuesta.findUnique({
@@ -433,6 +486,19 @@ export class ProposalsService {
       if (count === 0) {
         throw new BadRequestException('La propuesta ya fue procesada');
       }
+      const rechazo = estado === EstadoPropuesta.RECHAZADA;
+      await registroAuditoria(tx, {
+        actor: { id: userId, rol: rechazo ? Rol.CLIENTE : Rol.ESPECIALISTA },
+        accion: rechazo ? 'PROPUESTA_RECHAZADA' : 'PROPUESTA_RETIRADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuesta.id,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          de: EstadoPropuesta.PENDIENTE,
+          a: estado,
+          especialistaId: propuesta.especialistaId,
+        },
+      });
     });
 
     const actualizada = await this.prisma.propuesta.findUnique({
@@ -537,7 +603,24 @@ export class ProposalsService {
         propuesta.pedidoId,
       );
 
-      return { rechazadas, solicitudes };
+      // Un registro por acción (decisión 4a): los efectos derivados van en la
+      // metadata, no como registros aparte.
+      await registroAuditoria(tx, {
+        actor: { id: clienteId, rol: Rol.CLIENTE },
+        accion: 'PROPUESTA_ACEPTADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          especialistaId: propuesta.especialistaId,
+          precio: propuesta.precioOferta,
+          pedido: { de: EstadoPedido.ABIERTO, a: EstadoPedido.EN_PROGRESO },
+          rechazadasAutomaticas: rechazadas.map((r) => r.id),
+          solicitudRubroCancelada: solicitudes[0]?.id ?? null,
+        },
+      });
+
+      return { rechazadas };
     });
 
     await this.notifications.notify(

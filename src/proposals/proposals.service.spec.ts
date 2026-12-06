@@ -32,7 +32,8 @@ const crear = (oficios: string[]) => {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
-      create: jest.fn().mockResolvedValue({ id: 'prop1' }),
+      create: jest.fn().mockResolvedValue({ id: 'prop1', pedidoId: 'ped1', precioOferta: 1000 }),
+      count: jest.fn().mockResolvedValue(0),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateManyAndReturn: jest.fn().mockResolvedValue([]),
@@ -41,6 +42,7 @@ const crear = (oficios: string[]) => {
       updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     propuestaVersion: { create: jest.fn() },
+    registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
     especialistaCategoria: {
       findMany: jest
@@ -151,7 +153,7 @@ describe('ProposalsService.create: regla de oficios', () => {
 describe('ProposalsService: update() y reactivar() no chequean oficios', () => {
   it('reactivar una propuesta de un rubro que ya no es suyo funciona', async () => {
     const { prisma, service } = crear([]);
-    prisma.propuesta.updateMany.mockResolvedValue({ count: 1 });
+    prisma.propuesta.updateManyAndReturn.mockResolvedValue([{ pedidoId: 'ped1' }]);
     prisma.propuesta.findUnique.mockResolvedValue({
       id: 'prop1',
       especialistaId: 'esp1',
@@ -384,14 +386,14 @@ describe('ProposalsService: propuestas con desenlace', () => {
 
   it('reactivar una abandonada: 409 PROPUESTA_ABANDONADA', async () => {
     const { prisma, service } = crear([]);
-    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+    prisma.propuesta.updateManyAndReturn.mockResolvedValue([]);
     prisma.propuesta.findUnique.mockResolvedValue(ABANDONADA);
 
     const e = await capturar(service.reactivar('prop1', 'esp1'));
 
     expect(e).toBeInstanceOf(ConflictException);
     expect(e.getResponse()).toMatchObject({ code: 'PROPUESTA_ABANDONADA' });
-    expect(prisma.propuesta.updateMany.mock.calls[0][0].where).toMatchObject({
+    expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0].where).toMatchObject({
       desenlace: null,
     });
   });
@@ -424,7 +426,7 @@ describe('ProposalsService: propuestas con desenlace', () => {
 
   it('la retirada estando PENDIENTE (sin desenlace) se sigue reactivando', async () => {
     const { prisma, service } = crear([]);
-    prisma.propuesta.updateMany.mockResolvedValue({ count: 1 });
+    prisma.propuesta.updateManyAndReturn.mockResolvedValue([{ pedidoId: 'ped1' }]);
     prisma.propuesta.findUnique.mockResolvedValue({
       ...ABANDONADA,
       desenlace: null,
