@@ -289,8 +289,8 @@ model Reporte {
 }
 
 // Reseña de un trabajo, en las dos direcciones. Una por propuesta aceptada y
-// por dirección (= por autor). propuestaId es nullable solo hasta la migración 2
-// de la Tanda R, que lo pasa a NOT NULL.
+// por dirección (= por autor). propuestaId es NOT NULL desde la migración
+// 20261205120000_tanda_r_calificaciones_cierre.
 model Calificacion {
   id             String   @id @default(cuid())
   pedidoId       String
@@ -386,4 +386,28 @@ model SolicitudCambio {
   @@index([estado, createdAt])
   @@index([solicitanteId])
   @@map("solicitudes_cambio")
+}
+
+// Registro de auditoría (Tanda I). Append-only: un trigger en la base rechaza
+// UPDATE, DELETE y TRUNCATE (migración 20261205210000_tanda_i_registro_auditoria).
+// Solo la limpieza puede borrar, con SET LOCAL michamba.purga_auditoria = 'on'.
+// Sin FK a usuarios a propósito: el registro sobrevive al borrado del actor, y
+// una FK con SET NULL haría un UPDATE que el trigger rechaza. actorRol es un
+// snapshot al momento de la acción. Sin texto libre de usuarios en metadata.
+model RegistroAuditoria {
+  id        String   @id @default(cuid())
+  actorId   String? // null = sistema (hoy no hay acciones de sistema)
+  actorRol  Rol?
+  accion    String // ACCIONES_AUDITORIA en src/auditoria/acciones.ts
+  entidad   String // ENTIDADES_AUDITORIA en src/auditoria/acciones.ts
+  entidadId String?
+  pedidoId  String? // denormalizado: historial por pedido sin buscar en el JSON
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([actorId, createdAt])
+  @@index([entidad, entidadId])
+  @@index([pedidoId, createdAt])
+  @@map("registros_auditoria")
 }
