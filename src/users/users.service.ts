@@ -25,6 +25,7 @@ import {
   mismoConjunto,
   SOLICITUD_SELECT,
 } from '../solicitudes/solicitudes-vista';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 export const FOTO_MAX_BYTES = 5 * MB;
 export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
@@ -252,6 +253,15 @@ export class UsersService {
               categoriaId,
             })),
           });
+          // Solo la primera carga (la directa). Los cambios posteriores quedan
+          // registrados como SOLICITUD_CREADA / SOLICITUD_APROBADA.
+          await registroAuditoria(tx, {
+            actor: { id: userId, rol },
+            accion: 'OFICIOS_CARGADOS',
+            entidad: 'USUARIO',
+            entidadId: userId,
+            metadata: { categoriaIds },
+          });
         }
       }
     });
@@ -268,9 +278,12 @@ export class UsersService {
         apellido: true,
         rol: true,
         fotoUrl: true,
+        activo: true,
         perfil: { select: PERFIL_SELECT },
       },
     });
+    // Un especialista desactivado sigue teniendo perfil (con activo: false) y
+    // no 404: el cliente llega acá desde propuestas y chats existentes.
     if (!usuario || usuario.rol !== Rol.ESPECIALISTA) {
       throw new NotFoundException('Especialista no encontrado');
     }
@@ -309,6 +322,7 @@ export class UsersService {
       id: usuario.id,
       nombre: usuario.nombre,
       apellido: usuario.apellido,
+      activo: usuario.activo,
       descripcion: usuario.perfil?.descripcion ?? null,
       especialidad: usuario.perfil?.especialidad ?? null,
       experiencia: usuario.perfil?.experiencia ?? null,

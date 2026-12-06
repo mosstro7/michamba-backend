@@ -3,12 +3,16 @@ import { Prisma } from '@prisma/client';
 /**
  * Datos públicos de un usuario (cliente, especialista o remitente de un
  * mensaje) que se embeben en pedidos, propuestas y chats.
+ *
+ * `activo` (Tanda I): false si el admin desactivó la cuenta; el front muestra
+ * "Cuenta desactivada". Al reactivar vuelve a true y nada más cambia.
  */
 export const USUARIO_PUBLICO_SELECT = {
   id: true,
   nombre: true,
   apellido: true,
   fotoUrl: true,
+  activo: true,
 } satisfies Prisma.UsuarioSelect;
 
 /** Oficios del especialista como { id, nombre }, ordenados por nombre. */

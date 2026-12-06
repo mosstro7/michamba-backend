@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Rol } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -48,6 +52,7 @@ describe('OrdersService.feed', () => {
     expect(r.oficios).toEqual([GAS, PLOMERIA]);
     expect(whereDePedidos(prisma)).toEqual({
       estado: 'ABIERTO',
+      cliente: { activo: true },
       categoriaId: { in: ['cat-gas', 'cat-plom'] },
     });
   });
@@ -89,6 +94,7 @@ describe('OrdersService.feed', () => {
     await service.feed('esp1', { alcance: 'otros', barrio: 'Palermo' });
     expect(whereDePedidos(prisma)).toEqual({
       estado: 'ABIERTO',
+      cliente: { activo: true },
       categoriaId: { notIn: ['cat-plom'] },
       barrio: { contains: 'Palermo', mode: 'insensitive' },
     });
@@ -149,6 +155,23 @@ describe('OrdersService.feed', () => {
       select: { id: true },
       take: 1,
     });
+  });
+});
+
+describe('OrdersService: clientes desactivados (Tanda I)', () => {
+  it('GET /orders y el feed no traen pedidos de clientes inactivos, y exponen cliente.activo', async () => {
+    const { prisma, service } = crear([PLOMERIA]);
+
+    await service.findAll({});
+    await service.feed('esp1', { alcance: 'otros' });
+
+    const [listado, feed] = prisma.pedido.findMany.mock.calls.map(
+      ([args]) => args,
+    );
+    expect(listado.where).toMatchObject({ cliente: { activo: true } });
+    expect(listado.include.cliente.select).toMatchObject({ activo: true });
+    expect(feed.where).toMatchObject({ cliente: { activo: true } });
+    expect(feed.include.cliente.select).toMatchObject({ activo: true });
   });
 });
 
@@ -275,19 +298,30 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     const prisma = {
       pedido: {
         findUnique: jest.fn().mockResolvedValue(PEDIDO_EN_PROGRESO),
-        update: jest.fn((args) => ({ op: 'pedido', ...args })),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       propuesta: {
         findFirst: jest
           .fn()
-          .mockResolvedValue({ id: 'prop1', especialistaId: 'esp1' }),
-        update: jest.fn((args) => ({ op: 'propuesta', ...args })),
+          .mockResolvedValue({ id: 'prop1', especialistaId: 'esp1', precioOferta: 1000 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateManyAndReturn: jest
+          .fn()
+          .mockResolvedValue([{ id: 'prop1', especialistaId: 'esp1' }]),
       },
       calificacion: {
-        create: jest.fn((args) => ({ op: 'calificacion', ...args })),
+        create: jest.fn().mockResolvedValue({ id: 'cal1' }),
       },
-      $transaction: jest.fn((ops: unknown[]) => Promise.resolve(ops)),
+      registroAuditoria: {
+        create: jest.fn().mockResolvedValue({ id: 'reg1' }),
+      },
+      $transaction: jest.fn(),
     };
+    prisma.$transaction.mockImplementation((arg: unknown) =>
+      typeof arg === 'function'
+      ? (arg as (tx: unknown) => Promise<unknown>)(prisma)
+      : Promise.all(arg as unknown[]),
+    );
     const notifications = { notify: jest.fn() };
     const service = new OrdersService(
       prisma as unknown as PrismaService,
@@ -299,12 +333,16 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
   it('finalizar: desenlace FINALIZADO en la propuesta y calificación con propuestaId, en una transacción', async () => {
     const { prisma, service } = crearTransiciones();
 
-    await service.finalizar('ped1', 'cli1', { puntuacion: 5, comentario: 'Bien' });
+    const r = await service.finalizar('ped1', 'cli1', { puntuacion: 5, comentario: 'Bien' });
 
-    const ops = prisma.$transaction.mock.calls[0][0];
-    expect(ops).toHaveLength(3);
-    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
-      where: { id: 'prop1' },
+    expect(r).toEqual({ id: 'cal1' });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'ped1', clienteId: 'cli1', estado: 'EN_PROGRESO' },
+      data: { estado: 'FINALIZADO' },
+    });
+    expect(prisma.propuesta.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { id: 'prop1', estado: 'ACEPTADA', desenlace: null },
       data: { desenlace: 'FINALIZADO' },
     });
     expect(prisma.calificacion.create.mock.calls[0][0].data).toMatchObject({
@@ -316,15 +354,30 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     });
   });
 
+  it('finalizar: si el pedido dejó de estar EN_PROGRESO, 409 sin calificación ni aviso', async () => {
+    const { prisma, notifications, service } = crearTransiciones();
+    prisma.pedido.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.finalizar('ped1', 'cli1', { puntuacion: 5, comentario: 'Bien' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.calificacion.create).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
   it('cancela el cliente: pedido CANCELADO y propuesta CANCELADA con desenlace, en una transacción', async () => {
     const { prisma, service } = crearTransiciones();
 
     const r = await service.cancel('ped1', 'cli1', Rol.CLIENTE, 'motivo');
 
     expect(r).toEqual({ estado: 'CANCELADO' });
-    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2);
-    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
-      where: { id: 'prop1' },
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'ped1', clienteId: 'cli1', estado: 'EN_PROGRESO' },
+      data: { estado: 'CANCELADO' },
+    });
+    expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0]).toMatchObject({
+      where: { pedidoId: 'ped1', estado: 'ACEPTADA' },
       data: { estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' },
     });
   });
@@ -335,13 +388,25 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     const r = await service.cancel('ped1', 'esp1', Rol.ESPECIALISTA, 'motivo');
 
     expect(r).toEqual({ estado: 'ABIERTO' });
-    expect(prisma.propuesta.update.mock.calls[0][0]).toMatchObject({
-      where: { id: 'prop1' },
+    expect(prisma.propuesta.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { id: 'prop1', especialistaId: 'esp1', estado: 'ACEPTADA' },
       data: { estado: 'RETIRADA', desenlace: 'ESPECIALISTA_SE_RETIRO' },
     });
-    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
-      estado: 'ABIERTO',
+    expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'ped1', estado: 'EN_PROGRESO' },
+      data: { estado: 'ABIERTO' },
     });
+  });
+
+  it('cliente y especialista cancelan a la vez: el que llega segundo recibe 409', async () => {
+    const { prisma, notifications, service } = crearTransiciones();
+    prisma.pedido.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.cancel('ped1', 'esp1', Rol.ESPECIALISTA, 'motivo'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.propuesta.updateMany).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
   });
 });
 

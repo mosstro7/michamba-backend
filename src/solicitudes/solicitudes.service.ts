@@ -21,6 +21,7 @@ import {
   SOLICITUD_ADMIN_SELECT,
   SOLICITUD_SELECT,
 } from './solicitudes-vista';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 const yaPendiente = (tipo: TipoSolicitud) =>
   new ConflictException({
@@ -62,16 +63,32 @@ export class SolicitudesService {
 
     let creada;
     try {
-      creada = await this.prisma.solicitudCambio.create({
-        data: {
-          tipo: dto.tipo,
-          solicitanteId: userId,
-          pedidoId: datos.pedidoId,
-          categoriasActuales: datos.actuales,
-          categoriasPropuestas: datos.propuestas,
-          motivo,
-        },
-        select: SOLICITUD_SELECT,
+      creada = await this.prisma.$transaction(async (tx) => {
+        const fila = await tx.solicitudCambio.create({
+          data: {
+            tipo: dto.tipo,
+            solicitanteId: userId,
+            pedidoId: datos.pedidoId,
+            categoriasActuales: datos.actuales,
+            categoriasPropuestas: datos.propuestas,
+            motivo,
+          },
+          select: SOLICITUD_SELECT,
+        });
+        await registroAuditoria(tx, {
+          actor: { id: userId, rol },
+          accion: 'SOLICITUD_CREADA',
+          entidad: 'SOLICITUD',
+          entidadId: fila.id,
+          pedidoId: fila.pedidoId,
+          metadata: {
+            tipo: fila.tipo,
+            actuales: fila.categoriasActuales,
+            propuestas: fila.categoriasPropuestas,
+            conMotivo: motivo !== null,
+          },
+        });
+        return fila;
       });
     } catch (e) {
       // Carrera con otra solicitud simultánea: la frena el índice único parcial.
@@ -209,9 +226,30 @@ export class SolicitudesService {
   }
 
   async cancelar(userId: string, id: string) {
-    const { count } = await this.prisma.solicitudCambio.updateMany({
-      where: { id, solicitanteId: userId, estado: EstadoSolicitud.PENDIENTE },
-      data: { estado: EstadoSolicitud.CANCELADA },
+    // El registro se escribe solo si el UPDATE condicional tocó la fila.
+    const count = await this.prisma.$transaction(async (tx) => {
+      const [fila] = await tx.solicitudCambio.updateManyAndReturn({
+        where: { id, solicitanteId: userId, estado: EstadoSolicitud.PENDIENTE },
+        data: { estado: EstadoSolicitud.CANCELADA },
+        select: { tipo: true, pedidoId: true },
+      });
+      if (!fila) return 0;
+      await registroAuditoria(tx, {
+        // El tipo fija el rol: rubro lo pide el CLIENTE, oficios el ESPECIALISTA.
+        actor: {
+          id: userId,
+          rol:
+            fila.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
+              ? Rol.CLIENTE
+              : Rol.ESPECIALISTA,
+        },
+        accion: 'SOLICITUD_CANCELADA',
+        entidad: 'SOLICITUD',
+        entidadId: id,
+        pedidoId: fila.pedidoId,
+        metadata: { tipo: fila.tipo, automatica: false },
+      });
+      return 1;
     });
     const fila = await this.prisma.solicitudCambio.findUnique({
       where: { id },
@@ -271,6 +309,20 @@ export class SolicitudesService {
       if (count === 0) {
         throw new ConflictException('La solicitud ya no está pendiente');
       }
+      // Se escribe antes de aplicar: si aplicar falla, la transacción revierte
+      // los dos.
+      await registroAuditoria(tx, {
+        actor: { id: adminId, rol: Rol.ADMIN },
+        accion: 'SOLICITUD_APROBADA',
+        entidad: 'SOLICITUD',
+        entidadId: id,
+        pedidoId: solicitud.pedidoId,
+        metadata: {
+          tipo: solicitud.tipo,
+          solicitanteId: solicitud.solicitanteId,
+          aplicado: solicitud.categoriasPropuestas,
+        },
+      });
 
       if (solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO) {
         // Escritura condicional: si el pedido dejó de estar ABIERTO, no se toca.
@@ -329,14 +381,28 @@ export class SolicitudesService {
     if (!motivo) {
       throw new BadRequestException('El motivo es obligatorio para rechazar');
     }
-    const { count } = await this.prisma.solicitudCambio.updateMany({
-      where: { id, estado: EstadoSolicitud.PENDIENTE },
-      data: {
-        estado: EstadoSolicitud.RECHAZADA,
-        motivoRechazo: motivo,
-        revisadoPorId: adminId,
-        revisadoEn: new Date(),
-      },
+    const count = await this.prisma.$transaction(async (tx) => {
+      const [fila] = await tx.solicitudCambio.updateManyAndReturn({
+        where: { id, estado: EstadoSolicitud.PENDIENTE },
+        data: {
+          estado: EstadoSolicitud.RECHAZADA,
+          motivoRechazo: motivo,
+          revisadoPorId: adminId,
+          revisadoEn: new Date(),
+        },
+        select: { tipo: true, pedidoId: true, solicitanteId: true },
+      });
+      if (!fila) return 0;
+      // Sin motivoRechazo (decisión 5a): queda en la solicitud.
+      await registroAuditoria(tx, {
+        actor: { id: adminId, rol: Rol.ADMIN },
+        accion: 'SOLICITUD_RECHAZADA',
+        entidad: 'SOLICITUD',
+        entidadId: id,
+        pedidoId: fila.pedidoId,
+        metadata: { tipo: fila.tipo, solicitanteId: fila.solicitanteId },
+      });
+      return 1;
     });
     if (count === 0) {
       const existe = await this.prisma.solicitudCambio.findUnique({

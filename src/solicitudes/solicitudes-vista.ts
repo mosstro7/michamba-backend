@@ -93,18 +93,20 @@ export async function conNombresDeCategorias<T extends ConCategorias>(
 /**
  * Decisión 10 de Juan: cuando un pedido deja de estar ABIERTO, su solicitud
  * de cambio de rubro PENDIENTE se cancela sola. Devuelve la operación sin
- * ejecutarla para usarla dentro de la transacción que cambia el estado.
+ * ejecutarla para usarla dentro de la transacción que cambia el estado; al
+ * ejecutarse devuelve los ids cancelados (0 o 1, por el índice único parcial).
  */
 export function cancelarSolicitudRubroPendiente(
   prisma: Pick<PrismaClient, 'solicitudCambio'>,
   pedidoId: string,
 ) {
-  return prisma.solicitudCambio.updateMany({
+  return prisma.solicitudCambio.updateManyAndReturn({
     where: {
       pedidoId,
       tipo: TipoSolicitud.CAMBIO_RUBRO_PEDIDO,
       estado: EstadoSolicitud.PENDIENTE,
     },
     data: { estado: EstadoSolicitud.CANCELADA },
+    select: { id: true },
   });
 }

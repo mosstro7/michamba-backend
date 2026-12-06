@@ -32,7 +32,11 @@ const crear = () => {
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      updateManyAndReturn: jest.fn().mockResolvedValue([
+        { tipo: 'CAMBIO_RUBRO_PEDIDO', pedidoId: 'ped1', solicitanteId: 'cli1' },
+      ]),
     },
+    registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     pedido: {
       findUnique: jest.fn().mockResolvedValue({
         id: 'ped1',
@@ -293,20 +297,21 @@ describe('SolicitudesService.cancelar', () => {
 
     const r = await service.cancelar('cli1', 'sol1');
 
-    expect(prisma.solicitudCambio.updateMany).toHaveBeenCalledWith({
+    expect(prisma.solicitudCambio.updateManyAndReturn).toHaveBeenCalledWith({
       where: {
         id: 'sol1',
         solicitanteId: 'cli1',
         estado: EstadoSolicitud.PENDIENTE,
       },
       data: { estado: EstadoSolicitud.CANCELADA },
+      select: { tipo: true, pedidoId: true },
     });
     expect(r.estado).toBe(EstadoSolicitud.CANCELADA);
   });
 
   it('ajena: 404; ya no pendiente: 409', async () => {
     const { prisma, service } = crear();
-    prisma.solicitudCambio.updateMany.mockResolvedValue({ count: 0 });
+    prisma.solicitudCambio.updateManyAndReturn.mockResolvedValue([]);
     prisma.solicitudCambio.findUnique.mockResolvedValue(fila);
 
     await expect(service.cancelar('otro', 'sol1')).rejects.toBeInstanceOf(
@@ -433,7 +438,7 @@ describe('SolicitudesService.aprobar / rechazar', () => {
 
     await service.rechazar('adm1', 'sol1', ' falta matrícula ');
 
-    expect(prisma.solicitudCambio.updateMany.mock.calls[0][0]).toMatchObject({
+    expect(prisma.solicitudCambio.updateManyAndReturn.mock.calls[0][0]).toMatchObject({
       where: { id: 'sol1', estado: EstadoSolicitud.PENDIENTE },
       data: {
         estado: EstadoSolicitud.RECHAZADA,

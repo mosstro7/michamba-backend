@@ -33,7 +33,7 @@ export class ReportsController {
   @UseGuards(RolesGuard)
   @Roles(Rol.ADMIN)
   @ApiOperation({ summary: 'Togglear campo revisado de un reporte (solo ADMIN)' })
-  toggleRevisado(@Param('id') id: string) {
-    return this.reportsService.toggleRevisado(id);
+  toggleRevisado(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.reportsService.toggleRevisado(id, user.id);
   }
 }

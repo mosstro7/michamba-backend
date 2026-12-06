@@ -15,6 +15,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminService } from './admin.service';
 import { UpdatePlanDto } from './dto/update-plan.dto';
+import { UpdateActivoDto } from './dto/update-activo.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -32,13 +33,35 @@ export class AdminController {
 
   @Patch('usuarios/:id/plan')
   @ApiOperation({ summary: 'Cambiar el plan de un especialista' })
-  updatePlan(@Param('id') id: string, @Body() dto: UpdatePlanDto) {
-    return this.adminService.updatePlan(id, dto.plan);
+  updatePlan(
+    @Param('id') id: string,
+    @Body() dto: UpdatePlanDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminService.updatePlan(user.id, id, dto.plan);
   }
 
+  @Patch('usuarios/:id/activo')
+  @ApiOperation({
+    summary:
+      'Desactivar ({ activo: false }) o reactivar ({ activo: true }) un usuario. No se puede con un ADMIN ni con la propia cuenta',
+  })
+  setActivo(
+    @Param('id') id: string,
+    @Body() dto: UpdateActivoDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminService.setActivo(user.id, id, dto.activo);
+  }
+
+  // Compatibilidad con el front actual: DELETE ya no borra, desactiva, y
+  // responde igual que PATCH /admin/usuarios/:id/activo { activo: false }.
   @Delete('usuarios/:id')
-  @ApiOperation({ summary: 'Eliminar usuario por id' })
+  @ApiOperation({
+    summary:
+      'Desactivar usuario (no borra). Igual que PATCH /admin/usuarios/:id/activo con { activo: false }',
+  })
   remove(@Param('id') id: string, @CurrentUser() user: { id: string }) {
-    return this.adminService.deleteUsuario(id, user.id);
+    return this.adminService.setActivo(user.id, id, false);
   }
 }

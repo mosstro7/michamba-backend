@@ -23,6 +23,7 @@ import {
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
 import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
+import { registroAuditoria } from '../auditoria/auditoria';
 import {
   reputacionDeEspecialistas,
   SIN_CALIFICACIONES,
@@ -62,6 +63,26 @@ const propuestaAbandonada = () =>
       'Te retiraste de este trabajo después de que te aceptaran: esta propuesta ya no se puede reactivar ni editar. Podés enviar una propuesta nueva.',
   });
 
+/**
+ * Tanda I, opción a: cuentas desactivadas por el admin. No se escribe nada al
+ * desactivar; se bloquea al usarlas, y al reactivar todo vuelve solo.
+ */
+const especialistaInactivo = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'ESPECIALISTA_INACTIVO',
+    message:
+      'La cuenta de este especialista está desactivada: no se puede aceptar su propuesta.',
+  });
+
+const clienteInactivo = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'CLIENTE_INACTIVO',
+    message:
+      'La cuenta del cliente de este pedido está desactivada: no recibe propuestas.',
+  });
+
 @Injectable()
 export class ProposalsService {
   constructor(
@@ -72,12 +93,19 @@ export class ProposalsService {
   async create(dto: CreateProposalDto, especialistaId: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: dto.orderId },
-      include: { categoria: { select: { id: true, nombre: true } } },
+      include: {
+        categoria: { select: { id: true, nombre: true } },
+        cliente: { select: { activo: true } },
+      },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.estado !== EstadoPedido.ABIERTO) {
       throw new BadRequestException('Solo se pueden enviar propuestas a pedidos abiertos');
     }
+    // El pedido ya no sale en el feed; esto cubre llegar por id. Si el admin lo
+    // desactiva justo después, la propuesta queda oculta con el pedido y
+    // vuelve a verse si lo reactivan: no hace falta cerrar esa carrera.
+    if (!pedido.cliente.activo) throw clienteInactivo();
 
     // Solo cuenta como duplicada una propuesta sin desenlace (en curso o
     // retirada estando PENDIENTE). Si todas las suyas en este pedido ya
@@ -122,28 +150,52 @@ export class ProposalsService {
       });
     }
 
-    const creada = await this.prisma.propuesta.create({
-      data: {
-        pedidoId: dto.orderId,
-        especialistaId,
-        descripcion: dto.mensaje,
-        precioOferta: dto.precio,
-        versionHistory: {
-          create: { version: 1, precio: dto.precio, mensaje: dto.mensaje },
+    const creada = await this.prisma.$transaction(async (tx) => {
+      const propuesta = await tx.propuesta.create({
+        data: {
+          pedidoId: dto.orderId,
+          especialistaId,
+          descripcion: dto.mensaje,
+          precioOferta: dto.precio,
+          versionHistory: {
+            create: { version: 1, precio: dto.precio, mensaje: dto.mensaje },
+          },
         },
-      },
-      select: {
-        id: true,
-        especialistaId: true,
-        pedidoId: true,
-        descripcion: true,
-        precioOferta: true,
-        estado: true,
-        version: true,
-        createdAt: true,
-        ...DESENLACE_SELECT,
-        versionHistory: VERSION_HISTORY_SELECT,
-      },
+        select: {
+          id: true,
+          especialistaId: true,
+          pedidoId: true,
+          descripcion: true,
+          precioOferta: true,
+          estado: true,
+          version: true,
+          createdAt: true,
+          ...DESENLACE_SELECT,
+          versionHistory: VERSION_HISTORY_SELECT,
+        },
+      });
+      // Caso c de la Tanda R: propuesta nueva después de haberse retirado de
+      // un trabajo aceptado en el mismo pedido.
+      const abandonos = await tx.propuesta.count({
+        where: {
+          pedidoId: dto.orderId,
+          especialistaId,
+          desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
+        },
+      });
+      await registroAuditoria(tx, {
+        actor: { id: especialistaId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_ENVIADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuesta.id,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          precio: propuesta.precioOferta,
+          version: 1,
+          nuevaTrasAbandono: abandonos > 0,
+        },
+      });
+      return propuesta;
     });
 
     await this.notifications.notify(
@@ -326,6 +378,20 @@ export class ProposalsService {
       this.prisma.propuestaVersion.create({
         data: { propuestaId, version: newVersion, precio: versionPrecio, mensaje: versionMensaje },
       }),
+      // Sin el texto del mensaje (decisión 5a): queda en PropuestaVersion.
+      registroAuditoria(this.prisma, {
+        actor: { id: userId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_EDITADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          version: { de: propuesta.version, a: newVersion },
+          precio: { de: propuesta.precioOferta, a: versionPrecio },
+          cambioMensaje: versionMensaje !== propuesta.descripcion,
+          reactivada,
+        },
+      }),
     ]);
 
     await this.notifications.notify(
@@ -356,15 +422,29 @@ export class ProposalsService {
    * accept() o un cancel() simultáneo sobre el mismo pedido.
    */
   async reactivar(propuestaId: string, especialistaId: string) {
-    const { count } = await this.prisma.propuesta.updateMany({
-      where: {
-        id: propuestaId,
-        especialistaId,
-        estado: EstadoPropuesta.RETIRADA,
-        desenlace: null,
-        pedido: { estado: EstadoPedido.ABIERTO },
-      },
-      data: { estado: EstadoPropuesta.PENDIENTE },
+    // El registro se escribe solo si el UPDATE condicional tocó la fila.
+    const count = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.propuesta.updateManyAndReturn({
+        where: {
+          id: propuestaId,
+          especialistaId,
+          estado: EstadoPropuesta.RETIRADA,
+          desenlace: null,
+          pedido: { estado: EstadoPedido.ABIERTO },
+        },
+        data: { estado: EstadoPropuesta.PENDIENTE },
+        select: { pedidoId: true },
+      });
+      if (r.length === 0) return 0;
+      await registroAuditoria(tx, {
+        actor: { id: especialistaId, rol: Rol.ESPECIALISTA },
+        accion: 'PROPUESTA_REACTIVADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: r[0].pedidoId,
+        metadata: { de: EstadoPropuesta.RETIRADA, a: EstadoPropuesta.PENDIENTE },
+      });
+      return r.length;
     });
 
     const propuesta = await this.prisma.propuesta.findUnique({
@@ -423,9 +503,33 @@ export class ProposalsService {
       }
     }
 
-    const actualizada = await this.prisma.propuesta.update({
+    // Condicional: si entre la lectura y la escritura la propuesta dejó de estar
+    // PENDIENTE (la aceptaron, la rechazaron o la retiraron), no se pisa.
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.propuesta.updateMany({
+        where: { id: propuesta.id, estado: EstadoPropuesta.PENDIENTE },
+        data: { estado },
+      });
+      if (count === 0) {
+        throw new BadRequestException('La propuesta ya fue procesada');
+      }
+      const rechazo = estado === EstadoPropuesta.RECHAZADA;
+      await registroAuditoria(tx, {
+        actor: { id: userId, rol: rechazo ? Rol.CLIENTE : Rol.ESPECIALISTA },
+        accion: rechazo ? 'PROPUESTA_RECHAZADA' : 'PROPUESTA_RETIRADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuesta.id,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          de: EstadoPropuesta.PENDIENTE,
+          a: estado,
+          especialistaId: propuesta.especialistaId,
+        },
+      });
+    });
+
+    const actualizada = await this.prisma.propuesta.findUnique({
       where: { id: propuesta.id },
-      data: { estado },
       select: PROPUESTA_SELECT,
     });
 
@@ -457,7 +561,7 @@ export class ProposalsService {
   async accept(propuestaId: string, clienteId: string) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
-      include: { pedido: true },
+      include: { pedido: true, especialista: { select: { activo: true } } },
     });
     if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
     if (propuesta.pedido.clienteId !== clienteId) {
@@ -466,6 +570,7 @@ export class ProposalsService {
     if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
       throw new BadRequestException('La propuesta ya fue procesada');
     }
+    if (!propuesta.especialista.activo) throw especialistaInactivo();
     // Defensivo: con reactivar y editar bloqueados, una propuesta con desenlace
     // no debería volver a PENDIENTE; si pasara, no se acepta dos veces.
     if (propuesta.desenlace) {
@@ -475,36 +580,90 @@ export class ProposalsService {
       throw new BadRequestException('El pedido ya no está abierto');
     }
 
-    const propuestasARechazar = await this.prisma.propuesta.findMany({
-      where: {
-        pedidoId: propuesta.pedidoId,
-        id: { not: propuestaId },
-        estado: EstadoPropuesta.PENDIENTE,
-      },
-      select: { especialistaId: true },
-    });
-
-    await this.prisma.$transaction([
-      this.prisma.propuesta.update({
-        where: { id: propuestaId },
-        data: { estado: EstadoPropuesta.ACEPTADA },
-      }),
-      this.prisma.pedido.update({
-        where: { id: propuesta.pedidoId },
+    // Todas las escrituras son condicionales y el pedido va PRIMERO: su fila es
+    // el punto de serialización. Dos aceptaciones simultáneas sobre el mismo
+    // pedido se encolan en el UPDATE del pedido; la segunda, al reevaluar la
+    // condición, ve EN_PROGRESO, no actualiza nada y revierte con 409. Antes el
+    // chequeo estaba fuera de la transacción y los updates eran incondicionales,
+    // y podían quedar dos propuestas ACEPTADA.
+    const { rechazadas } = await this.prisma.$transaction(async (tx) => {
+      const pedido = await tx.pedido.updateMany({
+        where: {
+          id: propuesta.pedidoId,
+          clienteId,
+          estado: EstadoPedido.ABIERTO,
+        },
         data: { estado: EstadoPedido.EN_PROGRESO },
-      }),
-      this.prisma.propuesta.updateMany({
+      });
+      if (pedido.count === 0) {
+        throw new ConflictException('El pedido ya no está abierto');
+      }
+
+      // El especialista activo es parte de la misma condición: si el admin lo
+      // desactivó después del chequeo de arriba, el UPDATE no toca nada.
+      const aceptada = await tx.propuesta.updateMany({
+        where: {
+          id: propuestaId,
+          pedidoId: propuesta.pedidoId,
+          estado: EstadoPropuesta.PENDIENTE,
+          desenlace: null,
+          especialista: { activo: true },
+        },
+        data: { estado: EstadoPropuesta.ACEPTADA },
+      });
+      if (aceptada.count === 0) {
+        // Solo para elegir el error: la transacción se revierte igual.
+        const especialista = await tx.usuario.findUnique({
+          where: { id: propuesta.especialistaId },
+          select: { activo: true },
+        });
+        if (especialista && !especialista.activo) throw especialistaInactivo();
+        throw new ConflictException('La propuesta ya fue procesada');
+      }
+
+      // Los ids salen del mismo UPDATE (RETURNING): son exactamente las que se
+      // rechazaron, no una lectura previa que pudo cambiar.
+      const rechazadas = await tx.propuesta.updateManyAndReturn({
         where: {
           pedidoId: propuesta.pedidoId,
           id: { not: propuestaId },
           estado: EstadoPropuesta.PENDIENTE,
         },
         data: { estado: EstadoPropuesta.RECHAZADA },
-      }),
+        select: { id: true, especialistaId: true },
+      });
+
       // Decisión 10: el pedido deja de estar ABIERTO, así que su solicitud de
       // cambio de rubro pendiente (si hay) se cancela en la misma transacción.
-      cancelarSolicitudRubroPendiente(this.prisma, propuesta.pedidoId),
-    ]);
+      const solicitudes = await cancelarSolicitudRubroPendiente(
+        tx,
+        propuesta.pedidoId,
+      );
+
+      // Un registro por acción (decisión 4a): los efectos derivados van en la
+      // metadata, no como registros aparte.
+      await registroAuditoria(tx, {
+        actor: { id: clienteId, rol: Rol.CLIENTE },
+        accion: 'PROPUESTA_ACEPTADA',
+        entidad: 'PROPUESTA',
+        entidadId: propuestaId,
+        pedidoId: propuesta.pedidoId,
+        metadata: {
+          especialistaId: propuesta.especialistaId,
+          precio: propuesta.precioOferta,
+          pedido: { de: EstadoPedido.ABIERTO, a: EstadoPedido.EN_PROGRESO },
+          rechazadasAutomaticas: rechazadas.map((r) => r.id),
+          // Ids de usuario (sin repetir), para que el rechazo automático
+          // aparezca en el historial de cada especialista rechazado.
+          especialistasRechazados: [
+            ...new Set(rechazadas.map((r) => r.especialistaId)),
+          ],
+          solicitudRubroCancelada: solicitudes[0]?.id ?? null,
+        },
+      });
+
+      return { rechazadas };
+    });
 
     await this.notifications.notify(
       propuesta.especialistaId,
@@ -517,7 +676,7 @@ export class ProposalsService {
     );
 
     await this.notifications.notify(
-      propuestasARechazar.map((p) => p.especialistaId),
+      rechazadas.map((p) => p.especialistaId),
       {
         tipo: 'PROPUESTA_RECHAZADA',
         contenido: `Tu propuesta para el pedido "${propuesta.pedido.titulo}" fue rechazada porque el cliente eligió a otro especialista.`,

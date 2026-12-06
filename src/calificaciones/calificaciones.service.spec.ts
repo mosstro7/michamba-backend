@@ -32,7 +32,12 @@ const crear = (propuesta: unknown = PROPUESTA) => {
     },
     chat: { findMany: jest.fn().mockResolvedValue([]) },
     usuario: { findUnique: jest.fn().mockResolvedValue({ rol: Rol.CLIENTE }) },
+    registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((cb: (tx: unknown) => Promise<unknown>) =>
+    cb(prisma),
+  );
   const notifications = { notify: jest.fn() };
   const service = new CalificacionesService(
     prisma as unknown as PrismaService,

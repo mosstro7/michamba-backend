@@ -19,6 +19,7 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { VerificacionesModule } from './verificaciones/verificaciones.module';
 import { SolicitudesModule } from './solicitudes/solicitudes.module';
 import { CalificacionesModule } from './calificaciones/calificaciones.module';
+import { AuditoriaModule } from './auditoria/auditoria.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { CalificacionesModule } from './calificaciones/calificaciones.module';
     VerificacionesModule,
     SolicitudesModule,
     CalificacionesModule,
+    AuditoriaModule,
   ],
   controllers: [AppController],
   providers: [AppService],
