@@ -303,6 +303,7 @@ describe('UsersService.getEspecialistaPerfil: calificaciones', () => {
           apellido: 'P',
           rol: Rol.ESPECIALISTA,
           fotoUrl: null,
+          activo: false,
           perfil: null,
         }),
       },
@@ -338,7 +339,9 @@ describe('UsersService.getEspecialistaPerfil: calificaciones', () => {
       ...where,
       desenlace: 'FINALIZADO',
     });
+    // Desactivado: el perfil sigue existiendo (no 404), con activo false.
     expect(r).toMatchObject({
+      activo: false,
       totalTrabajosFinalizados: 1,
       cantidadCalificaciones: 2,
       promedioPuntuacion: 4.3,

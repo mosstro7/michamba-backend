@@ -52,6 +52,7 @@ describe('OrdersService.feed', () => {
     expect(r.oficios).toEqual([GAS, PLOMERIA]);
     expect(whereDePedidos(prisma)).toEqual({
       estado: 'ABIERTO',
+      cliente: { activo: true },
       categoriaId: { in: ['cat-gas', 'cat-plom'] },
     });
   });
@@ -93,6 +94,7 @@ describe('OrdersService.feed', () => {
     await service.feed('esp1', { alcance: 'otros', barrio: 'Palermo' });
     expect(whereDePedidos(prisma)).toEqual({
       estado: 'ABIERTO',
+      cliente: { activo: true },
       categoriaId: { notIn: ['cat-plom'] },
       barrio: { contains: 'Palermo', mode: 'insensitive' },
     });
@@ -153,6 +155,23 @@ describe('OrdersService.feed', () => {
       select: { id: true },
       take: 1,
     });
+  });
+});
+
+describe('OrdersService: clientes desactivados (Tanda I)', () => {
+  it('GET /orders y el feed no traen pedidos de clientes inactivos, y exponen cliente.activo', async () => {
+    const { prisma, service } = crear([PLOMERIA]);
+
+    await service.findAll({});
+    await service.feed('esp1', { alcance: 'otros' });
+
+    const [listado, feed] = prisma.pedido.findMany.mock.calls.map(
+      ([args]) => args,
+    );
+    expect(listado.where).toMatchObject({ cliente: { activo: true } });
+    expect(listado.include.cliente.select).toMatchObject({ activo: true });
+    expect(feed.where).toMatchObject({ cliente: { activo: true } });
+    expect(feed.include.cliente.select).toMatchObject({ activo: true });
   });
 });
 

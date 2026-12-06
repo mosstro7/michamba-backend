@@ -278,9 +278,12 @@ export class UsersService {
         apellido: true,
         rol: true,
         fotoUrl: true,
+        activo: true,
         perfil: { select: PERFIL_SELECT },
       },
     });
+    // Un especialista desactivado sigue teniendo perfil (con activo: false) y
+    // no 404: el cliente llega acá desde propuestas y chats existentes.
     if (!usuario || usuario.rol !== Rol.ESPECIALISTA) {
       throw new NotFoundException('Especialista no encontrado');
     }
@@ -319,6 +322,7 @@ export class UsersService {
       id: usuario.id,
       nombre: usuario.nombre,
       apellido: usuario.apellido,
+      activo: usuario.activo,
       descripcion: usuario.perfil?.descripcion ?? null,
       especialidad: usuario.perfil?.especialidad ?? null,
       experiencia: usuario.perfil?.experiencia ?? null,

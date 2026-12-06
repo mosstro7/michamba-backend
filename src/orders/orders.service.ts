@@ -75,10 +75,13 @@ export class OrdersService {
     });
   }
 
+  // Los pedidos de un cliente desactivado no se listan (Tanda I, opción a):
+  // nadie los va a contestar. Al reactivarlo vuelven solos, sin escribir nada.
   findAll(filters: FilterOrdersDto) {
     return this.prisma.pedido.findMany({
       where: {
         estado: EstadoPedido.ABIERTO,
+        cliente: { activo: true },
         ...(filters.categoriaId && { categoriaId: filters.categoriaId }),
         ...(filters.barrio && {
           barrio: { contains: filters.barrio, mode: 'insensitive' },
@@ -86,7 +89,7 @@ export class OrdersService {
       },
       include: {
         categoria: { select: { id: true, nombre: true } },
-        cliente: { select: { id: true, nombre: true } },
+        cliente: { select: { id: true, nombre: true, activo: true } },
         _count: { select: { propuestas: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -137,6 +140,7 @@ export class OrdersService {
     const pedidos = await this.prisma.pedido.findMany({
       where: {
         estado: EstadoPedido.ABIERTO,
+        cliente: { activo: true }, // mismo criterio que findAll()
         categoriaId,
         ...(dto.barrio && {
           barrio: { contains: dto.barrio, mode: 'insensitive' },
