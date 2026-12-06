@@ -28,12 +28,20 @@ const crear = () => {
         usuario: { nombre: 'Esp', apellido: 'Uno' },
       }),
       delete: jest.fn(),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        estado: 'PENDIENTE',
+        usuario: { perfil: null },
+      }),
     },
     perfilEspecialista: { upsert: jest.fn() },
+    registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     $transaction: jest.fn(),
   };
-  prisma.$transaction.mockImplementation(
-    (cb: (tx: typeof prisma) => Promise<unknown>) => cb(prisma),
+  // Interactiva: callback con el mismo mock como tx. Array: Promise.all.
+  prisma.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === 'function'
+      ? (arg as (tx: typeof prisma) => Promise<unknown>)(prisma)
+      : Promise.all(arg as unknown[]),
   );
   const notifications = { notify: jest.fn().mockResolvedValue(undefined) };
   const cloudinary = {

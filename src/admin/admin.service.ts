@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 @Injectable()
 export class AdminService {
@@ -41,7 +42,7 @@ export class AdminService {
     return { message: 'Usuario eliminado' };
   }
 
-  async updatePlan(id: string, plan: Plan) {
+  async updatePlan(adminId: string, id: string, plan: Plan) {
     const user = await this.prisma.usuario.findUnique({
       where: { id },
       select: { rol: true },
@@ -50,12 +51,32 @@ export class AdminService {
     if (user.rol !== Rol.ESPECIALISTA)
       throw new BadRequestException('Solo los especialistas tienen plan');
 
-    const perfil = await this.prisma.perfilEspecialista.upsert({
-      where: { usuarioId: id },
-      create: { usuarioId: id, plan },
-      update: { plan },
-      select: { usuarioId: true, plan: true },
+    return this.prisma.$transaction(async (tx) => {
+      // El plan anterior se lee dentro de la transacción. Sin fila de perfil =
+      // GRATUITO, mismo criterio que calcularCupo.
+      const anterior = await tx.perfilEspecialista.findUnique({
+        where: { usuarioId: id },
+        select: { plan: true },
+      });
+      const de = anterior?.plan ?? Plan.GRATUITO;
+
+      const perfil = await tx.perfilEspecialista.upsert({
+        where: { usuarioId: id },
+        create: { usuarioId: id, plan },
+        update: { plan },
+        select: { usuarioId: true, plan: true },
+      });
+      // Pasar al mismo plan no es un cambio: no se registra (decisión 4a).
+      if (de !== plan) {
+        await registroAuditoria(tx, {
+          actor: { id: adminId, rol: Rol.ADMIN },
+          accion: 'PLAN_CAMBIADO',
+          entidad: 'USUARIO',
+          entidadId: id,
+          metadata: { de, a: plan },
+        });
+      }
+      return { id: perfil.usuarioId, plan: perfil.plan };
     });
-    return { id: perfil.usuarioId, plan: perfil.plan };
   }
 }

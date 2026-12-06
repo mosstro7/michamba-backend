@@ -5,7 +5,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoVerificacion, Prisma, TipoAdjunto } from '@prisma/client';
+import { EstadoVerificacion, Prisma, Rol, TipoAdjunto } from '@prisma/client';
+import { registroAuditoria } from '../auditoria/auditoria';
 import {
   ArchivoSubido,
   MB,
@@ -94,12 +95,21 @@ export class VerificacionesService {
     return filas.map(aVistaAdmin);
   }
 
-  async urlAdmin(id: string) {
+  async urlAdmin(adminId: string, id: string) {
     const adjunto = await this.prisma.adjuntoVerificacion.findUnique({
       where: { id },
-      select: { publicId: true, formato: true },
+      select: { publicId: true, formato: true, usuarioId: true, tipo: true },
     });
     if (!adjunto) throw new NotFoundException('Documento no encontrado');
+    // El acceso más sensible del sistema: se registra ANTES de entregar la URL
+    // y, si el registro falla, no se entrega (falla cerrado). Nunca la URL.
+    await registroAuditoria(this.prisma, {
+      actor: { id: adminId, rol: Rol.ADMIN },
+      accion: 'DOCUMENTO_VISTO',
+      entidad: 'ADJUNTO',
+      entidadId: id,
+      metadata: { especialistaId: adjunto.usuarioId, tipo: adjunto.tipo },
+    });
     return this.cloudinary.urlFirmada(
       adjunto.publicId,
       adjunto.formato,
@@ -126,6 +136,14 @@ export class VerificacionesService {
 
     const { adjunto, docVerificado } = await this.prisma.$transaction(
       async (tx) => {
+        // El estado anterior se lee dentro de la transacción para el de → a.
+        const anterior = await tx.adjuntoVerificacion.findUniqueOrThrow({
+          where: { id },
+          select: {
+            estado: true,
+            usuario: { select: { perfil: { select: { docVerificado: true } } } },
+          },
+        });
         const adjunto = await tx.adjuntoVerificacion.update({
           where: { id },
           data: {
@@ -148,6 +166,23 @@ export class VerificacionesService {
           where: { usuarioId: adjunto.usuarioId },
           create: { usuarioId: adjunto.usuarioId, docVerificado },
           update: { docVerificado },
+        });
+        // Sin el motivo (decisión 5a): queda en el adjunto.
+        await registroAuditoria(tx, {
+          actor: { id: adminId, rol: Rol.ADMIN },
+          accion: 'DOCUMENTO_REVISADO',
+          entidad: 'ADJUNTO',
+          entidadId: id,
+          metadata: {
+            especialistaId: adjunto.usuarioId,
+            tipo: adjunto.tipo,
+            de: anterior.estado,
+            a: dto.estado,
+            docVerificado: {
+              de: anterior.usuario.perfil?.docVerificado ?? false,
+              a: docVerificado,
+            },
+          },
         });
         return { adjunto, docVerificado };
       },
@@ -205,17 +240,32 @@ export class VerificacionesService {
     });
 
     try {
-      return await this.prisma.adjuntoVerificacion.create({
-        data: {
-          usuarioId,
-          tipo,
-          publicId: subida.public_id,
-          resourceType: subida.resource_type ?? 'image',
-          formato: subida.format || formato,
-          bytes: subida.bytes ?? archivo!.size,
-          nombreOriginal: nombreOriginalLegible(archivo!.originalname),
-        },
-        select: ADJUNTO_SELECT,
+      return await this.prisma.$transaction(async (tx) => {
+        const creado = await tx.adjuntoVerificacion.create({
+          data: {
+            usuarioId,
+            tipo,
+            publicId: subida.public_id,
+            resourceType: subida.resource_type ?? 'image',
+            formato: subida.format || formato,
+            bytes: subida.bytes ?? archivo!.size,
+            nombreOriginal: nombreOriginalLegible(archivo!.originalname),
+          },
+          select: ADJUNTO_SELECT,
+        });
+        // Sin publicId, nombre de archivo ni URL.
+        await registroAuditoria(tx, {
+          actor: { id: usuarioId, rol: Rol.ESPECIALISTA },
+          accion: 'DOCUMENTO_SUBIDO',
+          entidad: 'ADJUNTO',
+          entidadId: creado.id,
+          metadata: {
+            tipo: creado.tipo,
+            formato: creado.formato,
+            bytes: creado.bytes,
+          },
+        });
+        return creado;
       });
     } catch (e) {
       // Sin huérfanos: si la base falla, se borra lo que se acaba de subir.
@@ -254,7 +304,7 @@ export class VerificacionesService {
   async borrarPropio(usuarioId: string, id: string) {
     const adjunto = await this.prisma.adjuntoVerificacion.findFirst({
       where: { id, usuarioId },
-      select: { id: true, publicId: true, estado: true },
+      select: { id: true, publicId: true, estado: true, tipo: true },
     });
     if (!adjunto) throw new NotFoundException('Documento no encontrado');
     if (adjunto.estado === EstadoVerificacion.APROBADO) {
@@ -266,7 +316,16 @@ export class VerificacionesService {
     }
     // Primero Cloudinary: si falla, la fila queda y se puede reintentar.
     await this.cloudinary.destroy(adjunto.publicId, OPCIONES_RECURSO);
-    await this.prisma.adjuntoVerificacion.delete({ where: { id: adjunto.id } });
+    await this.prisma.$transaction([
+      this.prisma.adjuntoVerificacion.delete({ where: { id: adjunto.id } }),
+      registroAuditoria(this.prisma, {
+        actor: { id: usuarioId, rol: Rol.ESPECIALISTA },
+        accion: 'DOCUMENTO_BORRADO',
+        entidad: 'ADJUNTO',
+        entidadId: adjunto.id,
+        metadata: { tipo: adjunto.tipo, estado: adjunto.estado },
+      }),
+    ]);
     return { id: adjunto.id, eliminado: true };
   }
 }

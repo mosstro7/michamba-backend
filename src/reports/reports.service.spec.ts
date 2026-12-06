@@ -35,7 +35,7 @@ describe('ReportsService.toggleRevisado: transición condicional', () => {
       .mockResolvedValueOnce({ revisado: false, chat: { pedidoId: 'ped1' } })
       .mockResolvedValueOnce({ id: 'rep1', revisado: true });
 
-    const r = await service.toggleRevisado('rep1');
+    const r = await service.toggleRevisado('rep1', 'adm1');
 
     expect(prisma.reporte.updateMany).toHaveBeenCalledWith({
       where: { id: 'rep1', revisado: false },
@@ -52,7 +52,7 @@ describe('ReportsService.toggleRevisado: transición condicional', () => {
     });
     prisma.reporte.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(service.toggleRevisado('rep1')).rejects.toBeInstanceOf(
+    await expect(service.toggleRevisado('rep1', 'adm1')).rejects.toBeInstanceOf(
       ConflictException,
     );
   });

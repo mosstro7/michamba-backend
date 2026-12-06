@@ -37,9 +37,12 @@ export class AdminVerificacionesController {
   }
 
   @Get(':id/url')
-  @ApiOperation({ summary: 'URL firmada de un documento, válida 10 minutos' })
-  url(@Param('id') id: string) {
-    return this.verificaciones.urlAdmin(id);
+  @ApiOperation({
+    summary:
+      'URL firmada de un documento, válida 10 minutos. Queda registrado en la auditoría (DOCUMENTO_VISTO)',
+  })
+  url(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.verificaciones.urlAdmin(user.id, id);
   }
 
   @Patch(':id')

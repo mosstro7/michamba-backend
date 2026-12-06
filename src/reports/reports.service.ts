@@ -8,6 +8,7 @@ import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateReportDto } from './dto/create-report.dto';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 @Injectable()
 export class ReportsService {
@@ -33,11 +34,26 @@ export class ReportsService {
       throw new ForbiddenException('No sos participante de este chat');
     }
 
-    const reporte = await this.prisma.reporte.create({
-      data: { chatId: dto.chatId, usuarioId: userId, motivo: dto.motivo },
+    const isCliente = userId === chat.clienteId;
+    const reporte = await this.prisma.$transaction(async (tx) => {
+      const creado = await tx.reporte.create({
+        data: { chatId: dto.chatId, usuarioId: userId, motivo: dto.motivo },
+      });
+      // Sin el motivo (decisión 5a): queda en el reporte.
+      await registroAuditoria(tx, {
+        actor: { id: userId, rol: isCliente ? Rol.CLIENTE : Rol.ESPECIALISTA },
+        accion: 'REPORTE_CREADO',
+        entidad: 'REPORTE',
+        entidadId: creado.id,
+        pedidoId: chat.pedido.id,
+        metadata: {
+          chatId: chat.id,
+          reportadoId: isCliente ? chat.especialistaId : chat.clienteId,
+        },
+      });
+      return creado;
     });
 
-    const isCliente = userId === chat.clienteId;
     const reportante = isCliente ? chat.cliente : chat.especialista;
     const reportanteRol = isCliente ? 'CLIENTE' : 'ESPECIALISTA';
     const reportado = isCliente ? chat.especialista : chat.cliente;
@@ -65,10 +81,10 @@ export class ReportsService {
     return reporte;
   }
 
-  async toggleRevisado(id: string) {
+  async toggleRevisado(id: string, adminId: string) {
     const reporte = await this.prisma.reporte.findUnique({
       where: { id },
-      select: { revisado: true },
+      select: { revisado: true, chat: { select: { pedidoId: true } } },
     });
     if (!reporte) throw new NotFoundException('Reporte no encontrado');
 
@@ -82,6 +98,15 @@ export class ReportsService {
       if (count === 0) {
         throw new ConflictException('El reporte cambió mientras lo revisabas');
       }
+      // Es un toggle: también queda registrada la vuelta atrás.
+      await registroAuditoria(tx, {
+        actor: { id: adminId, rol: Rol.ADMIN },
+        accion: 'REPORTE_REVISADO',
+        entidad: 'REPORTE',
+        entidadId: id,
+        pedidoId: reporte.chat.pedidoId,
+        metadata: { de: reporte.revisado, a: !reporte.revisado },
+      });
     });
 
     return this.prisma.reporte.findUnique({

@@ -32,8 +32,12 @@ export class AdminController {
 
   @Patch('usuarios/:id/plan')
   @ApiOperation({ summary: 'Cambiar el plan de un especialista' })
-  updatePlan(@Param('id') id: string, @Body() dto: UpdatePlanDto) {
-    return this.adminService.updatePlan(id, dto.plan);
+  updatePlan(
+    @Param('id') id: string,
+    @Body() dto: UpdatePlanDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminService.updatePlan(user.id, id, dto.plan);
   }
 
   @Delete('usuarios/:id')
