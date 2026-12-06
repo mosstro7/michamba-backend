@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtPayload } from './strategies/jwt.strategy';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 @Injectable()
 export class AuthService {
@@ -27,17 +28,27 @@ export class AuthService {
     if (exists) throw new ConflictException('El email ya está registrado');
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.prisma.usuario.create({
-      data: {
-        nombre: dto.nombre,
-        apellido: dto.apellido ?? '',
-        email: dto.email,
-        passwordHash,
-        rol: dto.rol,
-      },
-      select: { id: true, nombre: true, email: true, rol: true },
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.usuario.create({
+        data: {
+          nombre: dto.nombre,
+          apellido: dto.apellido ?? '',
+          email: dto.email,
+          passwordHash,
+          rol: dto.rol,
+        },
+        select: { id: true, nombre: true, email: true, rol: true },
+      });
+      // Sin nombre ni email (Ley 25.326): solo el rol.
+      await registroAuditoria(tx, {
+        actor: { id: user.id, rol: user.rol },
+        accion: 'USUARIO_REGISTRADO',
+        entidad: 'USUARIO',
+        entidadId: user.id,
+        metadata: { rol: user.rol },
+      });
+      return user;
     });
-    return user;
   }
 
   async login(dto: LoginDto) {

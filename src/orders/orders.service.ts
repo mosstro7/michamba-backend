@@ -361,6 +361,7 @@ export class OrdersService {
           desenlace: DesenlaceTrabajo.FINALIZADO,
           puntuacion: dto.puntuacion,
           conComentario: Boolean(dto.comentario?.trim()),
+          clienteId,
           especialistaId: propuestaAceptada.especialistaId,
         },
       });

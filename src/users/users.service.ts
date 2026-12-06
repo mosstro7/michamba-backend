@@ -25,6 +25,7 @@ import {
   mismoConjunto,
   SOLICITUD_SELECT,
 } from '../solicitudes/solicitudes-vista';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 export const FOTO_MAX_BYTES = 5 * MB;
 export const FOTO_FORMATOS = ['jpg', 'png', 'webp'] as const;
@@ -251,6 +252,15 @@ export class UsersService {
               especialistaId: perfil.id,
               categoriaId,
             })),
+          });
+          // Solo la primera carga (la directa). Los cambios posteriores quedan
+          // registrados como SOLICITUD_CREADA / SOLICITUD_APROBADA.
+          await registroAuditoria(tx, {
+            actor: { id: userId, rol },
+            accion: 'OFICIOS_CARGADOS',
+            entidad: 'USUARIO',
+            entidadId: userId,
+            metadata: { categoriaIds },
           });
         }
       }

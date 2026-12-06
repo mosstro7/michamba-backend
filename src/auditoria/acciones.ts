@@ -88,6 +88,7 @@ export const CLAVES_PROHIBIDAS = [
  * las resuelve a { id, nombre, apellido, rol } en el mismo lote que el actor.
  */
 export const CLAVES_USUARIO_EN_METADATA = [
+  'clienteId',
   'especialistaId',
   'solicitanteId',
   'reportadoId',

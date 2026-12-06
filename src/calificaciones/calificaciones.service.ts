@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { USUARIO_PUBLICO_SELECT } from '../users/usuario-publico';
 import { CrearCalificacionDto } from './dto/crear-calificacion.dto';
 import { redondear1 } from './reputacion';
+import { registroAuditoria } from '../auditoria/auditoria';
 
 export const CALIFICACION_SELECT = {
   id: true,
@@ -88,19 +89,40 @@ export class CalificacionesService {
 
     const comentario = dto.comentario?.trim() || null;
     let creada;
+    const desenlace = propuesta.desenlace;
     try {
-      creada = await this.prisma.calificacion.create({
-        data: {
-          pedidoId: propuesta.pedidoId,
-          propuestaId: propuesta.id,
-          clienteId: propuesta.pedido.clienteId,
-          especialistaId: propuesta.especialistaId,
-          direccion,
-          desenlace: propuesta.desenlace,
-          puntuacion: dto.puntuacion,
-          comentario,
-        },
-        select: CALIFICACION_SELECT,
+      creada = await this.prisma.$transaction(async (tx) => {
+        const fila = await tx.calificacion.create({
+          data: {
+            pedidoId: propuesta.pedidoId,
+            propuestaId: propuesta.id,
+            clienteId: propuesta.pedido.clienteId,
+            especialistaId: propuesta.especialistaId,
+            direccion,
+            desenlace,
+            puntuacion: dto.puntuacion,
+            comentario,
+          },
+          select: CALIFICACION_SELECT,
+        });
+        // Sin el comentario: el de ESPECIALISTA_A_CLIENTE es privado.
+        await registroAuditoria(tx, {
+          actor: { id: userId, rol },
+          accion: 'RESENA_CREADA',
+          entidad: 'CALIFICACION',
+          entidadId: fila.id,
+          pedidoId: fila.pedidoId,
+          metadata: {
+            propuestaId: fila.propuestaId,
+            direccion,
+            desenlace,
+            puntuacion: fila.puntuacion,
+            conComentario: comentario !== null,
+            clienteId: fila.clienteId,
+            especialistaId: fila.especialistaId,
+          },
+        });
+        return fila;
       });
     } catch (e) {
       // Dos pedidos simultáneos: el @@unique([propuestaId, direccion]) gana.

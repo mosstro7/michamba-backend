@@ -129,6 +129,7 @@ const crearPrismaMock = () => {
       deleteMany: jest.fn(),
       createMany: jest.fn(),
     },
+    registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
   };
   const prisma = {
     ...tx,
