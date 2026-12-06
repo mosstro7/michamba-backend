@@ -291,6 +291,40 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
     expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
+  it('si el registro de auditoría falla, la aceptación falla (la transacción revierte) y no notifica', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.registroAuditoria.create.mockRejectedValue(new Error('base caída'));
+
+    await expect(service.accept('prop1', 'cli1')).rejects.toThrow('base caída');
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('registra PROPUESTA_ACEPTADA con las rechazadas y la solicitud cancelada', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.propuesta.updateManyAndReturn.mockResolvedValue([
+      { id: 'prop2', especialistaId: 'esp2' },
+    ]);
+    prisma.solicitudCambio.updateManyAndReturn.mockResolvedValue([{ id: 'sol1' }]);
+
+    await service.accept('prop1', 'cli1');
+
+    expect(prisma.registroAuditoria.create.mock.calls[0][0].data).toMatchObject({
+      actorId: 'cli1',
+      actorRol: Rol.CLIENTE,
+      accion: 'PROPUESTA_ACEPTADA',
+      entidadId: 'prop1',
+      pedidoId: 'ped1',
+      metadata: {
+        especialistaId: 'esp1',
+        precio: 1000,
+        rechazadasAutomaticas: ['prop2'],
+        solicitudRubroCancelada: 'sol1',
+      },
+    });
+  });
+
   it('notifica a los rechazados que devolvió el UPDATE, no a una lectura previa', async () => {
     const { prisma, service, notifications } = crear([]);
     prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
