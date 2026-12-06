@@ -1,4 +1,9 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -67,9 +72,20 @@ export class ReportsService {
     });
     if (!reporte) throw new NotFoundException('Reporte no encontrado');
 
-    return this.prisma.reporte.update({
+    // Condicional sobre el valor leído: dos clics simultáneos no se anulan entre
+    // sí en silencio; el segundo recibe 409 y el front recarga.
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.reporte.updateMany({
+        where: { id, revisado: reporte.revisado },
+        data: { revisado: !reporte.revisado },
+      });
+      if (count === 0) {
+        throw new ConflictException('El reporte cambió mientras lo revisabas');
+      }
+    });
+
+    return this.prisma.reporte.findUnique({
       where: { id },
-      data: { revisado: !reporte.revisado },
       select: { id: true, motivo: true, revisado: true, creadoEn: true },
     });
   }

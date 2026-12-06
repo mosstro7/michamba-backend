@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   DesenlaceTrabajo,
   DireccionCalificacion,
@@ -281,16 +287,28 @@ export class OrdersService {
       throw new BadRequestException('No hay propuesta aceptada para este pedido');
     }
 
-    const [, , calificacion] = await this.prisma.$transaction([
-      this.prisma.pedido.update({
-        where: { id },
+    // Transiciones condicionales: si el pedido dejó de estar EN_PROGRESO (por
+    // ejemplo, el especialista se retiró al mismo tiempo), no se pisa nada.
+    const calificacion = await this.prisma.$transaction(async (tx) => {
+      const pedidoOk = await tx.pedido.updateMany({
+        where: { id, clienteId, estado: EstadoPedido.EN_PROGRESO },
         data: { estado: EstadoPedido.FINALIZADO },
-      }),
-      this.prisma.propuesta.update({
-        where: { id: propuestaAceptada.id },
+      });
+      if (pedidoOk.count === 0) {
+        throw new ConflictException('El pedido ya no está en progreso');
+      }
+      const propuestaOk = await tx.propuesta.updateMany({
+        where: {
+          id: propuestaAceptada.id,
+          estado: EstadoPropuesta.ACEPTADA,
+          desenlace: null,
+        },
         data: { desenlace: DesenlaceTrabajo.FINALIZADO, desenlaceEn: new Date() },
-      }),
-      this.prisma.calificacion.create({
+      });
+      if (propuestaOk.count === 0) {
+        throw new ConflictException('La propuesta aceptada ya no está en curso');
+      }
+      return tx.calificacion.create({
         data: {
           pedidoId: id,
           propuestaId: propuestaAceptada.id,
@@ -301,8 +319,8 @@ export class OrdersService {
           puntuacion: dto.puntuacion,
           comentario: dto.comentario,
         },
-      }),
-    ]);
+      });
+    });
 
     await this.notifications.notify(
       propuestaAceptada.especialistaId,
@@ -332,31 +350,29 @@ export class OrdersService {
         throw new ForbiddenException('No sos el dueño de este pedido');
       }
 
-      const propuestaAceptada = await this.prisma.propuesta.findFirst({
-        where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
-        select: { id: true, especialistaId: true },
-      });
-
       // La propuesta aceptada pasa a CANCELADA con su desenlace, en la misma
-      // transacción que el pedido (antes quedaba ACEPTADA con el pedido CANCELADO).
-      await this.prisma.$transaction([
-        this.prisma.pedido.update({
-          where: { id },
+      // transacción que el pedido (antes quedaba ACEPTADA con el pedido
+      // CANCELADO). El pedido va primero y condicional: si el especialista se
+      // retiró al mismo tiempo, el pedido ya no está EN_PROGRESO y no se pisa.
+      const propuestaAceptada = await this.prisma.$transaction(async (tx) => {
+        const pedidoOk = await tx.pedido.updateMany({
+          where: { id, clienteId: userId, estado: EstadoPedido.EN_PROGRESO },
           data: { estado: EstadoPedido.CANCELADO },
-        }),
-        ...(propuestaAceptada
-          ? [
-              this.prisma.propuesta.update({
-                where: { id: propuestaAceptada.id },
-                data: {
-                  estado: EstadoPropuesta.CANCELADA,
-                  desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
-                  desenlaceEn: new Date(),
-                },
-              }),
-            ]
-          : []),
-      ]);
+        });
+        if (pedidoOk.count === 0) {
+          throw new ConflictException('El pedido ya no está en progreso');
+        }
+        const [aceptada = null] = await tx.propuesta.updateManyAndReturn({
+          where: { pedidoId: id, estado: EstadoPropuesta.ACEPTADA },
+          data: {
+            estado: EstadoPropuesta.CANCELADA,
+            desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
+            desenlaceEn: new Date(),
+          },
+          select: { id: true, especialistaId: true },
+        });
+        return aceptada;
+      });
 
       if (propuestaAceptada) {
         await this.notifications.notify(
@@ -382,20 +398,31 @@ export class OrdersService {
       throw new ForbiddenException('No sos el especialista asignado a este pedido');
     }
 
-    await this.prisma.$transaction([
-      this.prisma.pedido.update({
-        where: { id },
+    // Mismo criterio que la rama del cliente: pedido primero y condicional.
+    await this.prisma.$transaction(async (tx) => {
+      const pedidoOk = await tx.pedido.updateMany({
+        where: { id, estado: EstadoPedido.EN_PROGRESO },
         data: { estado: EstadoPedido.ABIERTO },
-      }),
-      this.prisma.propuesta.update({
-        where: { id: propuestaAceptada.id },
+      });
+      if (pedidoOk.count === 0) {
+        throw new ConflictException('El pedido ya no está en progreso');
+      }
+      const propuestaOk = await tx.propuesta.updateMany({
+        where: {
+          id: propuestaAceptada.id,
+          especialistaId: userId,
+          estado: EstadoPropuesta.ACEPTADA,
+        },
         data: {
           estado: EstadoPropuesta.RETIRADA,
           desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
           desenlaceEn: new Date(),
         },
-      }),
-    ]);
+      });
+      if (propuestaOk.count === 0) {
+        throw new ConflictException('Tu propuesta ya no está aceptada');
+      }
+    });
 
     await this.notifications.notify(
       pedido.clienteId,

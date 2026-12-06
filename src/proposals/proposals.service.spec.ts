@@ -26,6 +26,7 @@ const crear = (oficios: string[]) => {
     pedido: {
       findUnique: jest.fn().mockResolvedValue(PEDIDO),
       update: jest.fn().mockReturnValue('OP_PEDIDO'),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     propuesta: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -33,10 +34,11 @@ const crear = (oficios: string[]) => {
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({ id: 'prop1' }),
       update: jest.fn(),
-      updateMany: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     solicitudCambio: {
-      updateMany: jest.fn().mockReturnValue('OP_CANCELAR_SOLICITUD'),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     propuestaVersion: { create: jest.fn() },
     calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
@@ -45,14 +47,21 @@ const crear = (oficios: string[]) => {
         .fn()
         .mockResolvedValue(oficios.map((categoriaId) => ({ categoriaId }))),
     },
-    $transaction: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(),
   };
+  // Interactiva: se ejecuta el callback con el mismo mock como tx.
+  // Array: se resuelven las operaciones tal cual.
+  prisma.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === 'function'
+      ? (arg as (tx: unknown) => Promise<unknown>)(prisma)
+      : Promise.all(arg as unknown[]),
+  );
   const notifications = { notify: jest.fn() };
   const service = new ProposalsService(
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
   );
-  return { prisma, service };
+  return { prisma, service, notifications };
 };
 
 const capturar = async (p: Promise<unknown>) => {
@@ -206,17 +215,134 @@ describe('ProposalsService.accept: auto-cancelación de la solicitud de rubro', 
 
     await service.accept('prop1', 'cli1');
 
-    expect(prisma.solicitudCambio.updateMany).toHaveBeenCalledWith({
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.solicitudCambio.updateManyAndReturn).toHaveBeenCalledWith({
       where: {
         pedidoId: 'ped1',
         tipo: 'CAMBIO_RUBRO_PEDIDO',
         estado: 'PENDIENTE',
       },
       data: { estado: 'CANCELADA' },
+      select: { id: true },
     });
-    const operaciones = prisma.$transaction.mock.calls[0][0];
-    expect(operaciones).toContain('OP_PEDIDO');
-    expect(operaciones).toContain('OP_CANCELAR_SOLICITUD');
+  });
+});
+
+// Tanda I (9a): la carrera de aceptar. Antes el chequeo estaba fuera de la
+// transacción y los updates eran incondicionales: dos aceptaciones simultáneas
+// de propuestas distintas del mismo pedido podían dejar dos ACEPTADA.
+describe('ProposalsService.accept: transiciones condicionales', () => {
+  const PENDIENTE = {
+    id: 'prop1',
+    pedidoId: 'ped1',
+    especialistaId: 'esp1',
+    precioOferta: 1000,
+    estado: EstadoPropuesta.PENDIENTE,
+    desenlace: null,
+    pedido: { ...PEDIDO },
+  };
+
+  it('el pedido se actualiza primero y con condición ABIERTO + dueño', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+
+    await service.accept('prop1', 'cli1');
+
+    expect(prisma.pedido.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ped1', clienteId: 'cli1', estado: EstadoPedido.ABIERTO },
+      data: { estado: EstadoPedido.EN_PROGRESO },
+    });
+    expect(prisma.propuesta.updateMany.mock.calls[0][0]).toEqual({
+      where: {
+        id: 'prop1',
+        pedidoId: 'ped1',
+        estado: EstadoPropuesta.PENDIENTE,
+        desenlace: null,
+      },
+      data: { estado: EstadoPropuesta.ACEPTADA },
+    });
+    const ordenPedido = prisma.pedido.updateMany.mock.invocationCallOrder[0];
+    const ordenPropuesta = prisma.propuesta.updateMany.mock.invocationCallOrder[0];
+    expect(ordenPedido).toBeLessThan(ordenPropuesta);
+  });
+
+  it('la segunda aceptación (el pedido ya no está ABIERTO): 409 y no toca propuestas', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.pedido.updateMany.mockResolvedValue({ count: 0 });
+
+    const e = await capturar(service.accept('prop1', 'cli1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(prisma.propuesta.updateMany).not.toHaveBeenCalled();
+    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it('la propuesta dejó de estar PENDIENTE: 409 (la transacción revierte el pedido)', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+
+    const e = await capturar(service.accept('prop1', 'cli1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it('notifica a los rechazados que devolvió el UPDATE, no a una lectura previa', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.propuesta.updateManyAndReturn.mockResolvedValue([
+      { id: 'prop2', especialistaId: 'esp2' },
+      { id: 'prop3', especialistaId: 'esp3' },
+    ]);
+
+    await service.accept('prop1', 'cli1');
+
+    expect(prisma.propuesta.findMany).not.toHaveBeenCalled();
+    expect(notifications.notify).toHaveBeenCalledWith(
+      ['esp2', 'esp3'],
+      expect.objectContaining({ tipo: 'PROPUESTA_RECHAZADA' }),
+      'cli1',
+    );
+  });
+});
+
+describe('ProposalsService.update con estado: transición condicional', () => {
+  const PENDIENTE = {
+    id: 'prop1',
+    especialistaId: 'esp1',
+    pedidoId: 'ped1',
+    estado: EstadoPropuesta.PENDIENTE,
+    pedido: { clienteId: 'cli1', titulo: 'Prueba', estado: EstadoPedido.ABIERTO },
+  };
+
+  it('rechazar: updateMany con estado PENDIENTE en el where', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValue(PENDIENTE);
+
+    await service.update('prop1', 'cli1', Rol.CLIENTE, {
+      estado: EstadoPropuesta.RECHAZADA,
+    });
+
+    expect(prisma.propuesta.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'prop1', estado: EstadoPropuesta.PENDIENTE },
+      data: { estado: EstadoPropuesta.RECHAZADA },
+    });
+    expect(prisma.propuesta.update).not.toHaveBeenCalled();
+  });
+
+  it('si la aceptaron entre la lectura y la escritura: 400 y no notifica', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValue(PENDIENTE);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.update('prop1', 'esp1', Rol.ESPECIALISTA, {
+        estado: EstadoPropuesta.RETIRADA,
+      }),
+    ).rejects.toThrow('La propuesta ya fue procesada');
+    expect(notifications.notify).not.toHaveBeenCalled();
   });
 });
 

@@ -423,9 +423,20 @@ export class ProposalsService {
       }
     }
 
-    const actualizada = await this.prisma.propuesta.update({
+    // Condicional: si entre la lectura y la escritura la propuesta dejó de estar
+    // PENDIENTE (la aceptaron, la rechazaron o la retiraron), no se pisa.
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.propuesta.updateMany({
+        where: { id: propuesta.id, estado: EstadoPropuesta.PENDIENTE },
+        data: { estado },
+      });
+      if (count === 0) {
+        throw new BadRequestException('La propuesta ya fue procesada');
+      }
+    });
+
+    const actualizada = await this.prisma.propuesta.findUnique({
       where: { id: propuesta.id },
-      data: { estado },
       select: PROPUESTA_SELECT,
     });
 
@@ -475,36 +486,59 @@ export class ProposalsService {
       throw new BadRequestException('El pedido ya no está abierto');
     }
 
-    const propuestasARechazar = await this.prisma.propuesta.findMany({
-      where: {
-        pedidoId: propuesta.pedidoId,
-        id: { not: propuestaId },
-        estado: EstadoPropuesta.PENDIENTE,
-      },
-      select: { especialistaId: true },
-    });
-
-    await this.prisma.$transaction([
-      this.prisma.propuesta.update({
-        where: { id: propuestaId },
-        data: { estado: EstadoPropuesta.ACEPTADA },
-      }),
-      this.prisma.pedido.update({
-        where: { id: propuesta.pedidoId },
+    // Todas las escrituras son condicionales y el pedido va PRIMERO: su fila es
+    // el punto de serialización. Dos aceptaciones simultáneas sobre el mismo
+    // pedido se encolan en el UPDATE del pedido; la segunda, al reevaluar la
+    // condición, ve EN_PROGRESO, no actualiza nada y revierte con 409. Antes el
+    // chequeo estaba fuera de la transacción y los updates eran incondicionales,
+    // y podían quedar dos propuestas ACEPTADA.
+    const { rechazadas } = await this.prisma.$transaction(async (tx) => {
+      const pedido = await tx.pedido.updateMany({
+        where: {
+          id: propuesta.pedidoId,
+          clienteId,
+          estado: EstadoPedido.ABIERTO,
+        },
         data: { estado: EstadoPedido.EN_PROGRESO },
-      }),
-      this.prisma.propuesta.updateMany({
+      });
+      if (pedido.count === 0) {
+        throw new ConflictException('El pedido ya no está abierto');
+      }
+
+      const aceptada = await tx.propuesta.updateMany({
+        where: {
+          id: propuestaId,
+          pedidoId: propuesta.pedidoId,
+          estado: EstadoPropuesta.PENDIENTE,
+          desenlace: null,
+        },
+        data: { estado: EstadoPropuesta.ACEPTADA },
+      });
+      if (aceptada.count === 0) {
+        throw new ConflictException('La propuesta ya fue procesada');
+      }
+
+      // Los ids salen del mismo UPDATE (RETURNING): son exactamente las que se
+      // rechazaron, no una lectura previa que pudo cambiar.
+      const rechazadas = await tx.propuesta.updateManyAndReturn({
         where: {
           pedidoId: propuesta.pedidoId,
           id: { not: propuestaId },
           estado: EstadoPropuesta.PENDIENTE,
         },
         data: { estado: EstadoPropuesta.RECHAZADA },
-      }),
+        select: { id: true, especialistaId: true },
+      });
+
       // Decisión 10: el pedido deja de estar ABIERTO, así que su solicitud de
       // cambio de rubro pendiente (si hay) se cancela en la misma transacción.
-      cancelarSolicitudRubroPendiente(this.prisma, propuesta.pedidoId),
-    ]);
+      const solicitudes = await cancelarSolicitudRubroPendiente(
+        tx,
+        propuesta.pedidoId,
+      );
+
+      return { rechazadas, solicitudes };
+    });
 
     await this.notifications.notify(
       propuesta.especialistaId,
@@ -517,7 +551,7 @@ export class ProposalsService {
     );
 
     await this.notifications.notify(
-      propuestasARechazar.map((p) => p.especialistaId),
+      rechazadas.map((p) => p.especialistaId),
       {
         tipo: 'PROPUESTA_RECHAZADA',
         contenido: `Tu propuesta para el pedido "${propuesta.pedido.titulo}" fue rechazada porque el cliente eligió a otro especialista.`,

@@ -74,12 +74,15 @@ describe('registroAuditoria', () => {
 
   it('clavesProhibidasEn: claves parecidas pero permitidas no cuentan', () => {
     expect(
-      clavesProhibidasEn({ conMotivo: true, cambioMensaje: false, conComentario: true }),
+      clavesProhibidasEn({
+        conMotivo: true,
+        cambioMensaje: false,
+        conComentario: true,
+      }),
     ).toEqual([]);
-    expect(clavesProhibidasEn({ a: { email: 'x', b: [{ url: 'y' }] } })).toEqual([
-      'email',
-      'url',
-    ]);
+    expect(
+      clavesProhibidasEn({ a: { email: 'x', b: [{ url: 'y' }] } }),
+    ).toEqual(['email', 'url']);
   });
 });
 
