@@ -11,7 +11,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtPayload } from './strategies/jwt.strategy';
-import { registroAuditoria } from '../auditoria/auditoria';
+import {
+  ActorAuditoria,
+  registrarSinFallar,
+  registroAuditoria,
+} from '../auditoria/auditoria';
 
 @Injectable()
 export class AuthService {
@@ -55,12 +59,31 @@ export class AuthService {
     const user = await this.prisma.usuario.findUnique({
       where: { email: dto.email },
     });
-    if (!user || !user.activo) {
+    // Email inexistente: no se registra (no hay a quién atribuirlo y guardar
+    // el email tipeado sería guardar un dato personal de un no usuario).
+    if (!user) throw new UnauthorizedException('Credenciales inválidas');
+
+    // Mismo mensaje en los tres casos, a propósito: no revela qué emails
+    // existen ni si la cuenta está desactivada.
+    const actor = { id: user.id, rol: user.rol };
+    if (!user.activo) {
+      await this.registrarLoginFallido(actor, 'INACTIVO');
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) throw new UnauthorizedException('Credenciales inválidas');
+    if (!valid) {
+      await this.registrarLoginFallido(actor, 'PASSWORD');
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    // Best-effort (decisión 2): si el registro falla, el login sigue.
+    await registrarSinFallar(this.prisma, {
+      actor,
+      accion: 'LOGIN',
+      entidad: 'USUARIO',
+      entidadId: user.id,
+    });
 
     return {
       ...this.signTokens(user),
@@ -96,6 +119,20 @@ export class AuthService {
     }
 
     return this.signTokens(user);
+  }
+
+  /** El actor es la cuenta atacada: para el admin es la señal útil. */
+  private registrarLoginFallido(
+    actor: ActorAuditoria,
+    motivo: 'PASSWORD' | 'INACTIVO',
+  ) {
+    return registrarSinFallar(this.prisma, {
+      actor,
+      accion: 'LOGIN_FALLIDO',
+      entidad: 'USUARIO',
+      entidadId: actor.id,
+      metadata: { causa: motivo },
+    });
   }
 
   private signTokens(user: { id: string; email: string; rol: Rol }) {
