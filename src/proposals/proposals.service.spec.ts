@@ -18,7 +18,9 @@ const PEDIDO = {
   estado: EstadoPedido.ABIERTO,
   categoriaId: CARPINTERIA.id,
   categoria: CARPINTERIA,
+  cliente: { activo: true },
 };
+const ACTIVO = { activo: true };
 const DTO = { orderId: 'ped1', precio: 1000, mensaje: 'Hola' };
 
 const crear = (oficios: string[]) => {
@@ -42,6 +44,7 @@ const crear = (oficios: string[]) => {
       updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     propuestaVersion: { create: jest.fn() },
+    usuario: { findUnique: jest.fn().mockResolvedValue({ activo: true }) },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
     especialistaCategoria: {
@@ -213,6 +216,7 @@ describe('ProposalsService.accept: auto-cancelación de la solicitud de rubro', 
       especialistaId: 'esp1',
       estado: EstadoPropuesta.PENDIENTE,
       pedido: { ...PEDIDO },
+      especialista: ACTIVO,
     });
 
     await service.accept('prop1', 'cli1');
@@ -242,6 +246,7 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
     estado: EstadoPropuesta.PENDIENTE,
     desenlace: null,
     pedido: { ...PEDIDO },
+    especialista: ACTIVO,
   };
 
   it('el pedido se actualiza primero y con condición ABIERTO + dueño', async () => {
@@ -260,6 +265,7 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
         pedidoId: 'ped1',
         estado: EstadoPropuesta.PENDIENTE,
         desenlace: null,
+        especialista: { activo: true },
       },
       data: { estado: EstadoPropuesta.ACEPTADA },
     });
@@ -341,6 +347,73 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
       expect.objectContaining({ tipo: 'PROPUESTA_RECHAZADA' }),
       'cli1',
     );
+  });
+});
+
+// Tanda I, opción a: cuentas desactivadas. Se bloquea al usarlas, sin escribir.
+describe('ProposalsService: cuentas desactivadas', () => {
+  const PENDIENTE = {
+    id: 'prop1',
+    pedidoId: 'ped1',
+    especialistaId: 'esp1',
+    precioOferta: 1000,
+    estado: EstadoPropuesta.PENDIENTE,
+    desenlace: null,
+    pedido: { ...PEDIDO },
+    especialista: ACTIVO,
+  };
+
+  it('aceptar la propuesta de un especialista inactivo: 409 ESPECIALISTA_INACTIVO sin abrir la transacción', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce({
+      ...PENDIENTE,
+      especialista: { activo: false },
+    });
+
+    const e = await capturar(service.accept('prop1', 'cli1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'ESPECIALISTA_INACTIVO' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('desactivado entre el chequeo y la transacción: la condición del UPDATE lo frena con el mismo 409', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+    prisma.usuario.findUnique.mockResolvedValue({ activo: false });
+
+    const e = await capturar(service.accept('prop1', 'cli1'));
+
+    expect(prisma.propuesta.updateMany.mock.calls[0][0].where).toMatchObject({
+      especialista: { activo: true },
+    });
+    expect(e.getResponse()).toMatchObject({ code: 'ESPECIALISTA_INACTIVO' });
+    // Sin rechazar a los demás ni registrar: la transacción se revierte.
+    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('proponer en un pedido de un cliente inactivo (llegando por id): 409 CLIENTE_INACTIVO sin crear nada', async () => {
+    (calcularCupo as jest.Mock).mockResolvedValue({
+      plan: 'PREMIUM',
+      usadas: 0,
+      limite: null,
+      proximaLiberacion: null,
+    });
+    const { prisma, service } = crear(['cat-carp']);
+    prisma.pedido.findUnique.mockResolvedValue({
+      ...PEDIDO,
+      cliente: { activo: false },
+    });
+
+    const e = await capturar(service.create(DTO, 'esp1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'CLIENTE_INACTIVO' });
+    expect(prisma.propuesta.create).not.toHaveBeenCalled();
   });
 });
 
@@ -450,6 +523,7 @@ describe('ProposalsService: propuestas con desenlace', () => {
       ...ABANDONADA,
       estado: EstadoPropuesta.PENDIENTE,
       pedido: { ...PEDIDO },
+      especialista: ACTIVO,
     });
 
     const e = await capturar(service.accept('prop1', 'cli1'));

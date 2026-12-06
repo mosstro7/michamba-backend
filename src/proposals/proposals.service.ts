@@ -63,6 +63,26 @@ const propuestaAbandonada = () =>
       'Te retiraste de este trabajo después de que te aceptaran: esta propuesta ya no se puede reactivar ni editar. Podés enviar una propuesta nueva.',
   });
 
+/**
+ * Tanda I, opción a: cuentas desactivadas por el admin. No se escribe nada al
+ * desactivar; se bloquea al usarlas, y al reactivar todo vuelve solo.
+ */
+const especialistaInactivo = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'ESPECIALISTA_INACTIVO',
+    message:
+      'La cuenta de este especialista está desactivada: no se puede aceptar su propuesta.',
+  });
+
+const clienteInactivo = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'CLIENTE_INACTIVO',
+    message:
+      'La cuenta del cliente de este pedido está desactivada: no recibe propuestas.',
+  });
+
 @Injectable()
 export class ProposalsService {
   constructor(
@@ -73,12 +93,19 @@ export class ProposalsService {
   async create(dto: CreateProposalDto, especialistaId: string) {
     const pedido = await this.prisma.pedido.findUnique({
       where: { id: dto.orderId },
-      include: { categoria: { select: { id: true, nombre: true } } },
+      include: {
+        categoria: { select: { id: true, nombre: true } },
+        cliente: { select: { activo: true } },
+      },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
     if (pedido.estado !== EstadoPedido.ABIERTO) {
       throw new BadRequestException('Solo se pueden enviar propuestas a pedidos abiertos');
     }
+    // El pedido ya no sale en el feed; esto cubre llegar por id. Si el admin lo
+    // desactiva justo después, la propuesta queda oculta con el pedido y
+    // vuelve a verse si lo reactivan: no hace falta cerrar esa carrera.
+    if (!pedido.cliente.activo) throw clienteInactivo();
 
     // Solo cuenta como duplicada una propuesta sin desenlace (en curso o
     // retirada estando PENDIENTE). Si todas las suyas en este pedido ya
@@ -534,7 +561,7 @@ export class ProposalsService {
   async accept(propuestaId: string, clienteId: string) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
-      include: { pedido: true },
+      include: { pedido: true, especialista: { select: { activo: true } } },
     });
     if (!propuesta) throw new NotFoundException('Propuesta no encontrada');
     if (propuesta.pedido.clienteId !== clienteId) {
@@ -543,6 +570,7 @@ export class ProposalsService {
     if (propuesta.estado !== EstadoPropuesta.PENDIENTE) {
       throw new BadRequestException('La propuesta ya fue procesada');
     }
+    if (!propuesta.especialista.activo) throw especialistaInactivo();
     // Defensivo: con reactivar y editar bloqueados, una propuesta con desenlace
     // no debería volver a PENDIENTE; si pasara, no se acepta dos veces.
     if (propuesta.desenlace) {
@@ -571,16 +599,25 @@ export class ProposalsService {
         throw new ConflictException('El pedido ya no está abierto');
       }
 
+      // El especialista activo es parte de la misma condición: si el admin lo
+      // desactivó después del chequeo de arriba, el UPDATE no toca nada.
       const aceptada = await tx.propuesta.updateMany({
         where: {
           id: propuestaId,
           pedidoId: propuesta.pedidoId,
           estado: EstadoPropuesta.PENDIENTE,
           desenlace: null,
+          especialista: { activo: true },
         },
         data: { estado: EstadoPropuesta.ACEPTADA },
       });
       if (aceptada.count === 0) {
+        // Solo para elegir el error: la transacción se revierte igual.
+        const especialista = await tx.usuario.findUnique({
+          where: { id: propuesta.especialistaId },
+          select: { activo: true },
+        });
+        if (especialista && !especialista.activo) throw especialistaInactivo();
         throw new ConflictException('La propuesta ya fue procesada');
       }
 

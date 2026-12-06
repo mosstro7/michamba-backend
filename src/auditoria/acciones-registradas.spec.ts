@@ -154,6 +154,7 @@ const PROPUESTA = {
     titulo: 'Mesa',
     estado: EstadoPedido.ABIERTO,
   },
+  especialista: { activo: true },
 };
 const SOLICITUD_VISTA = {
   id: 'sol1',
@@ -299,6 +300,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
             estado: EstadoPedido.ABIERTO,
             categoriaId: 'c1',
             categoria: { id: 'c1', nombre: 'Carpintería' },
+            cliente: { activo: true },
           },
           'propuesta.findFirst': null,
           'especialistaCategoria.findMany': [{ categoriaId: 'c1' }],
