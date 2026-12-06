@@ -84,12 +84,20 @@ export const CLAVES_PROHIBIDAS = [
 ] as const;
 
 /**
- * Claves de la metadata que guardan un id de usuario. El endpoint del admin
- * las resuelve a { id, nombre, apellido, rol } en el mismo lote que el actor.
+ * Claves de la metadata que guardan ids de usuario: un id (string) o, en
+ * CLAVES_LISTA_DE_USUARIOS, un array de ids. El endpoint del admin las
+ * resuelve a { id, nombre, apellido, rol, activo } en el mismo lote que el
+ * actor, y el historial por usuario las incluye en su alcance.
  */
 export const CLAVES_USUARIO_EN_METADATA = [
   'clienteId',
   'especialistaId',
   'solicitanteId',
   'reportadoId',
+  'especialistasRechazados',
 ] as const;
+
+/** Las de CLAVES_USUARIO_EN_METADATA que guardan un array de ids. */
+export const CLAVES_LISTA_DE_USUARIOS: ReadonlySet<string> = new Set([
+  'especialistasRechazados',
+]);

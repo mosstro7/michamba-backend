@@ -326,6 +326,7 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
         especialistaId: 'esp1',
         precio: 1000,
         rechazadasAutomaticas: ['prop2'],
+        especialistasRechazados: ['esp2'],
         solicitudRubroCancelada: 'sol1',
       },
     });

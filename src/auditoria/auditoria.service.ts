@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CLAVES_USUARIO_EN_METADATA } from './acciones';
+import {
+  CLAVES_LISTA_DE_USUARIOS,
+  CLAVES_USUARIO_EN_METADATA,
+} from './acciones';
 import { ListarAuditoriaDto } from './dto/listar-auditoria.dto';
 
 const DEFAULT_LIMIT = 20;
@@ -30,6 +33,14 @@ const comoObjeto = (v: Prisma.JsonValue | null) =>
     ? (v as Prisma.JsonObject)
     : null;
 
+/** Ids de usuario de una clave de la metadata: string suelto o array de strings. */
+const idsDe = (v: Prisma.JsonValue | undefined): string[] =>
+  typeof v === 'string'
+    ? [v]
+    : Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === 'string')
+      : [];
+
 @Injectable()
 export class AuditoriaService {
   constructor(private readonly prisma: PrismaService) {}
@@ -51,7 +62,9 @@ export class AuditoriaService {
         { actorId: usuarioId },
         { entidad: 'USUARIO', entidadId: usuarioId },
         ...CLAVES_USUARIO_EN_METADATA.map((clave) => ({
-          metadata: { path: [clave], equals: usuarioId },
+          metadata: CLAVES_LISTA_DE_USUARIOS.has(clave)
+            ? { path: [clave], array_contains: [usuarioId] }
+            : { path: [clave], equals: usuarioId },
         })),
       ],
     });
@@ -107,8 +120,7 @@ export class AuditoriaService {
       if (f.entidad === 'USUARIO' && f.entidadId) idsUsuario.add(f.entidadId);
       const meta = comoObjeto(f.metadata);
       for (const clave of CLAVES_USUARIO_EN_METADATA) {
-        const v = meta?.[clave];
-        if (typeof v === 'string') idsUsuario.add(v);
+        for (const id of idsDe(meta?.[clave])) idsUsuario.add(id);
       }
     }
     const idsPedido = [
@@ -156,10 +168,16 @@ export class AuditoriaService {
 
     const items = pagina.map((f) => {
       const meta = comoObjeto(f.metadata);
-      const mencionados: Record<string, UsuarioAuditoria> = {};
+      // Clave con un id → un usuario; clave de lista → array de usuarios.
+      const mencionados: Record<string, UsuarioAuditoria | UsuarioAuditoria[]> =
+        {};
       for (const clave of CLAVES_USUARIO_EN_METADATA) {
         const v = meta?.[clave];
-        if (typeof v === 'string') mencionados[clave] = vistaUsuario(v);
+        if (CLAVES_LISTA_DE_USUARIOS.has(clave)) {
+          if (Array.isArray(v)) mencionados[clave] = idsDe(v).map(vistaUsuario);
+        } else if (typeof v === 'string') {
+          mencionados[clave] = vistaUsuario(v);
+        }
       }
       const pedido = f.pedidoId ? pedidoPorId.get(f.pedidoId) : undefined;
       return {

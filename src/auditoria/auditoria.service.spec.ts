@@ -106,6 +106,34 @@ describe('AuditoriaService: lecturas del admin', () => {
     });
   });
 
+  it('especialistasRechazados (array de ids): se resuelve en el mismo lote, como array de usuarios', async () => {
+    const { prisma, service } = crear([
+      fila(1, {
+        accion: 'PROPUESTA_ACEPTADA',
+        entidad: 'PROPUESTA',
+        metadata: {
+          especialistaId: 'u1',
+          rechazadasAutomaticas: ['prop2', 'prop3'],
+          especialistasRechazados: ['esp1', 'borrado'],
+        },
+      }),
+    ]);
+
+    const r = await service.listar({});
+
+    expect(prisma.usuario.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.usuario.findMany.mock.calls[0][0].where.id.in.sort()).toEqual(
+      ['borrado', 'esp1', 'u1'],
+    );
+    expect(r.items[0].usuarios).toEqual({
+      especialistaId: expect.objectContaining({ id: 'u1', eliminado: false }),
+      especialistasRechazados: [
+        expect.objectContaining({ id: 'esp1', nombre: 'Beto', activo: false }),
+        expect.objectContaining({ id: 'borrado', nombre: null, eliminado: true }),
+      ],
+    });
+  });
+
   it('actor que ya no existe: eliminado true, sin nombre, con el rol del snapshot', async () => {
     const { service } = crear([
       fila(1, {
@@ -200,6 +228,13 @@ describe('AuditoriaService: lecturas del admin', () => {
       { metadata: { path: ['especialistaId'], equals: 'esp1' } },
       { metadata: { path: ['solicitanteId'], equals: 'esp1' } },
       { metadata: { path: ['reportadoId'], equals: 'esp1' } },
+      // Lista de ids: rechazado automáticamente al aceptar otra propuesta.
+      {
+        metadata: {
+          path: ['especialistasRechazados'],
+          array_contains: ['esp1'],
+        },
+      },
     ]);
   });
 

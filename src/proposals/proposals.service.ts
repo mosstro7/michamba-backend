@@ -653,6 +653,11 @@ export class ProposalsService {
           precio: propuesta.precioOferta,
           pedido: { de: EstadoPedido.ABIERTO, a: EstadoPedido.EN_PROGRESO },
           rechazadasAutomaticas: rechazadas.map((r) => r.id),
+          // Ids de usuario (sin repetir), para que el rechazo automático
+          // aparezca en el historial de cada especialista rechazado.
+          especialistasRechazados: [
+            ...new Set(rechazadas.map((r) => r.especialistaId)),
+          ],
           solicitudRubroCancelada: solicitudes[0]?.id ?? null,
         },
       });
