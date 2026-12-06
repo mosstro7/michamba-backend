@@ -19,6 +19,7 @@ export class AdminService {
         nombre: true,
         email: true,
         rol: true,
+        activo: true,
         createdAt: true,
         perfil: { select: { plan: true } },
       },
@@ -31,15 +32,51 @@ export class AdminService {
     }));
   }
 
-  async deleteUsuario(id: string, requesterId: string) {
-    const user = await this.prisma.usuario.findUnique({ where: { id } });
+  /**
+   * Tanda I (decisión 8a): dar de baja es DESACTIVAR (activo = false), no
+   * borrar. El borrado físico fallaba con 500 para la mayoría de los usuarios
+   * (FK RESTRICT desde pedidos, propuestas, chats, mensajes y calificaciones)
+   * y habría borrado historia de otros usuarios. activo = false ya corta el
+   * login, el refresh y cada request HTTP (JwtStrategy).
+   *
+   * Idempotente: pedir el estado que ya tiene no escribe ni registra.
+   */
+  async setActivo(adminId: string, id: string, activo: boolean) {
+    const user = await this.prisma.usuario.findUnique({
+      where: { id },
+      select: { rol: true, email: true },
+    });
     if (!user) throw new NotFoundException('Usuario no encontrado');
-    if (id === requesterId)
-      throw new ForbiddenException('No podés eliminar tu propia cuenta');
+    if (id === adminId)
+      throw new ForbiddenException('No podés desactivar tu propia cuenta');
     if (user.rol === Rol.ADMIN)
-      throw new ForbiddenException('No se puede eliminar un administrador');
-    await this.prisma.usuario.delete({ where: { id } });
-    return { message: 'Usuario eliminado' };
+      throw new ForbiddenException('No se puede desactivar un administrador');
+
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.usuario.updateMany({
+        where: { id, activo: !activo },
+        data: { activo },
+      });
+      if (count === 1) {
+        await registroAuditoria(tx, {
+          actor: { id: adminId, rol: Rol.ADMIN },
+          accion: activo ? 'USUARIO_REACTIVADO' : 'USUARIO_DESACTIVADO',
+          entidad: 'USUARIO',
+          entidadId: id,
+          // Sin nombre ni email: solo si es una cuenta de prueba (Tanda J).
+          metadata: {
+            rol: user.rol,
+            cuentaDePrueba: user.email.toLowerCase().endsWith('@prueba.test'),
+          },
+        });
+      }
+      return {
+        id,
+        activo,
+        cambio: count === 1,
+        message: activo ? 'Usuario reactivado' : 'Usuario desactivado',
+      };
+    });
   }
 
   async updatePlan(adminId: string, id: string, plan: Plan) {
