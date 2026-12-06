@@ -19,6 +19,7 @@ import {
   TipoSolicitud,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from '../admin/admin.service';
 import { AuthService } from '../auth/auth.service';
 import { CalificacionesService } from '../calificaciones/calificaciones.service';
@@ -167,6 +168,9 @@ const SOLICITUD_VISTA = {
   pedido: { id: 'ped1', titulo: 'Mesa' },
 };
 const PASSWORD = 'Correcta1!';
+const realtimeFalso = {
+  disconnectUser: jest.fn(),
+} as unknown as RealtimeService;
 
 const auth = (config: Record<string, unknown>) =>
   new AuthService(
@@ -600,6 +604,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
             plan: Plan.PREMIUM,
           },
         }),
+        realtimeFalso,
       ).updatePlan('adm1', 'esp1', Plan.PREMIUM),
   ],
   [
@@ -613,6 +618,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
           },
           'usuario.updateMany': { count: 1 },
         }),
+        realtimeFalso,
       );
       await s.setActivo('adm1', 'esp1', false);
       await s.setActivo('adm1', 'esp1', true);

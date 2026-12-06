@@ -1,6 +1,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from './admin.service';
 
 const crear = (usuario: { rol: Rol; email: string } | null) => {
@@ -22,8 +23,12 @@ const crear = (usuario: { rol: Rol; email: string } | null) => {
   prisma.$transaction.mockImplementation(
     (cb: (tx: typeof prisma) => Promise<unknown>) => cb(prisma),
   );
-  const service = new AdminService(prisma as unknown as PrismaService);
-  return { prisma, service };
+  const realtime = { disconnectUser: jest.fn() };
+  const service = new AdminService(
+    prisma as unknown as PrismaService,
+    realtime as unknown as RealtimeService,
+  );
+  return { prisma, service, realtime };
 };
 
 const ESPECIALISTA = { rol: Rol.ESPECIALISTA, email: 'i-esp@prueba.test' };
@@ -106,9 +111,35 @@ describe('AdminService.setActivo (decisión 8a)', () => {
       nadie.service.setActivo('adm1', 'x', false),
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    for (const { prisma } of [admin, propia, nadie]) {
+    for (const { prisma, realtime } of [admin, propia, nadie]) {
       expect(prisma.usuario.updateMany).not.toHaveBeenCalled();
+      expect(realtime.disconnectUser).not.toHaveBeenCalled();
     }
+  });
+
+  it('desactivar corta los sockets del usuario después del commit; reactivar no', async () => {
+    const { prisma, service, realtime } = crear(ESPECIALISTA);
+
+    await service.setActivo('adm1', 'u1', false);
+
+    expect(realtime.disconnectUser).toHaveBeenCalledWith('u1');
+    expect(realtime.disconnectUser.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.usuario.updateMany.mock.invocationCallOrder[0],
+    );
+
+    realtime.disconnectUser.mockClear();
+    await service.setActivo('adm1', 'u1', true);
+    expect(realtime.disconnectUser).not.toHaveBeenCalled();
+  });
+
+  it('si la transacción falla, no corta los sockets', async () => {
+    const { prisma, service, realtime } = crear(ESPECIALISTA);
+    prisma.registroAuditoria.create.mockRejectedValue(new Error('base caída'));
+
+    await expect(service.setActivo('adm1', 'u1', false)).rejects.toThrow(
+      'base caída',
+    );
+    expect(realtime.disconnectUser).not.toHaveBeenCalled();
   });
 });
 

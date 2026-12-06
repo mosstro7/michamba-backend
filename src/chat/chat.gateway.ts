@@ -14,6 +14,7 @@ import { ConfigService } from '@nestjs/config';
 import { Server, Socket } from 'socket.io';
 import { ChatService } from './chat.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { PrismaService } from '../prisma/prisma.service';
 
 @WebSocketGateway({
   cors: {
@@ -33,6 +34,7 @@ export class ChatGateway
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly realtime: RealtimeService,
+    private readonly prisma: PrismaService,
   ) {}
 
   // La autenticación va en un middleware y no en handleConnection: así el
@@ -41,29 +43,47 @@ export class ChatGateway
   afterInit(server: Server) {
     this.realtime.setServer(server);
     server.use((socket, next) => {
-      const token =
-        (socket.handshake.auth as Record<string, string>)?.token ??
-        socket.handshake.headers.authorization?.split(' ')[1];
-      if (!token) return next(this.authError('TOKEN_MISSING'));
-
-      try {
-        const payload = this.jwtService.verify(token, {
-          secret: this.configService.getOrThrow<string>('JWT_SECRET'),
-        });
-        socket.data.userId = payload.sub as string;
-        socket.data.rol = payload.rol as string;
-        next();
-      } catch (e) {
-        next(
-          this.authError(
-            e instanceof TokenExpiredError ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
-          ),
-        );
-      }
+      void this.autenticar(socket).then(next, next);
     });
   }
 
-  private authError(code: 'TOKEN_MISSING' | 'TOKEN_EXPIRED' | 'TOKEN_INVALID') {
+  /**
+   * Devuelve undefined si el socket puede conectar, o el error para next().
+   * Tanda I: además del JWT se chequea `activo` en la base, como hace
+   * JwtStrategy en cada request HTTP: un usuario desactivado con un access
+   * token todavía vigente no puede volver a conectar.
+   */
+  async autenticar(socket: Socket): Promise<Error | undefined> {
+    const token =
+      (socket.handshake.auth as Record<string, string>)?.token ??
+      socket.handshake.headers.authorization?.split(' ')[1];
+    if (!token) return this.authError('TOKEN_MISSING');
+
+    let payload: { sub: string; rol: string };
+    try {
+      payload = this.jwtService.verify(token, {
+        secret: this.configService.getOrThrow<string>('JWT_SECRET'),
+      });
+    } catch (e) {
+      return this.authError(
+        e instanceof TokenExpiredError ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
+      );
+    }
+
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: payload.sub },
+      select: { activo: true },
+    });
+    if (!usuario || !usuario.activo) return this.authError('USUARIO_INACTIVO');
+
+    socket.data.userId = payload.sub;
+    socket.data.rol = payload.rol;
+    return undefined;
+  }
+
+  private authError(
+    code: 'TOKEN_MISSING' | 'TOKEN_EXPIRED' | 'TOKEN_INVALID' | 'USUARIO_INACTIVO',
+  ) {
     return Object.assign(new Error('No autenticado'), { data: { code } });
   }
 

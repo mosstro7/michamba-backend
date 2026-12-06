@@ -7,10 +7,14 @@ import {
 import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { registroAuditoria } from '../auditoria/auditoria';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
   async findAllUsuarios() {
     const usuarios = await this.prisma.usuario.findMany({
@@ -52,7 +56,7 @@ export class AdminService {
     if (user.rol === Rol.ADMIN)
       throw new ForbiddenException('No se puede desactivar un administrador');
 
-    return this.prisma.$transaction(async (tx) => {
+    const resultado = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.usuario.updateMany({
         where: { id, activo: !activo },
         data: { activo },
@@ -77,6 +81,12 @@ export class AdminService {
         message: activo ? 'Usuario reactivado' : 'Usuario desactivado',
       };
     });
+
+    // Después del commit: el socket abierto no pasa por JwtStrategy, así que
+    // se corta acá (y el middleware del gateway no lo deja reconectar). También
+    // cuando ya estaba desactivado (cambio: false): cortar de nuevo no daña.
+    if (!activo) this.realtime.disconnectUser(id);
+    return resultado;
   }
 
   async updatePlan(adminId: string, id: string, plan: Plan) {

@@ -23,4 +23,15 @@ export class RealtimeService {
     if (!this.server) return;
     this.server.to(RealtimeService.userRoom(userId)).emit(evento, payload);
   }
+
+  /**
+   * Corta todos los sockets del usuario (Tanda I: al desactivarlo). Con
+   * close = true se cierra la conexión subyacente; el cliente recibe
+   * "io server disconnect" y, si intenta reconectar, el middleware del
+   * gateway lo rechaza con USUARIO_INACTIVO.
+   */
+  disconnectUser(userId: string) {
+    if (!this.server) return;
+    this.server.in(RealtimeService.userRoom(userId)).disconnectSockets(true);
+  }
 }
