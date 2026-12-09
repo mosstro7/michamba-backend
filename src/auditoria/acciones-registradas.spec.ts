@@ -21,6 +21,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from '../admin/admin.service';
+import { AdminPedidosService } from '../admin/admin-pedidos.service';
 import { AuthService } from '../auth/auth.service';
 import { CalificacionesService } from '../calificaciones/calificaciones.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
@@ -275,6 +276,24 @@ const escenarios: [string, () => Promise<unknown>][] = [
         titulo: 'Mesa nueva de roble',
         costoAproximado: 5000,
       }),
+  ],
+  [
+    'admin da de baja un pedido',
+    () =>
+      new AdminPedidosService(
+        prismaFalso({
+          'pedido.findUnique': {
+            ...PEDIDO_EN_PROGRESO,
+            estado: EstadoPedido.ABIERTO,
+          },
+          'pedido.updateMany': { count: 1 },
+          'propuesta.updateManyAndReturn': [
+            { id: 'prop1', especialistaId: 'esp1' },
+          ],
+          'solicitudCambio.updateManyAndReturn': [],
+        }),
+        notifications,
+      ).darDeBaja('adm1', 'ped1', 'Baja por moderación'),
   ],
   [
     'cliente cancela',
@@ -705,6 +724,7 @@ describe('Auditoría: todas las acciones', () => {
       'Me insultó',
       'Otro texto',
       'Mesa nueva de roble',
+      'Baja por moderación',
       'secreto/x',
       'dni-ana.pdf',
       'https://firmada',

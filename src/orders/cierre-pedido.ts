@@ -9,6 +9,7 @@ export interface CierrePedidoAbierto {
   /** Usuarios de esas propuestas, sin repetir. */
   especialistas: string[];
   solicitudRubroCancelada: string | null;
+  canceladoEn: Date;
 }
 
 /**
@@ -28,6 +29,7 @@ export async function cancelarPedidoAbierto(
   pedidoId: string,
   datos: { por: Rol; motivo: string | null; clienteId?: string },
 ): Promise<CierrePedidoAbierto | null> {
+  const canceladoEn = new Date();
   const { count } = await tx.pedido.updateMany({
     where: {
       id: pedidoId,
@@ -38,7 +40,7 @@ export async function cancelarPedidoAbierto(
       estado: EstadoPedido.CANCELADO,
       canceladoPor: datos.por,
       motivoCancelacion: datos.motivo,
-      canceladoEn: new Date(),
+      canceladoEn,
     },
   });
   if (count === 0) return null;
@@ -54,5 +56,6 @@ export async function cancelarPedidoAbierto(
     propuestas,
     especialistas: [...new Set(propuestas.map((p) => p.especialistaId))],
     solicitudRubroCancelada: solicitudes[0]?.id ?? null,
+    canceladoEn,
   };
 }

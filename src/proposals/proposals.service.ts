@@ -338,6 +338,8 @@ export class ProposalsService {
             barrio: true,
             descripcion: true,
             estado: true,
+            // Tanda P: CLIENTE o ADMIN (dado de baja). Sin el motivo (7a).
+            canceladoPor: true,
             categoria: { select: { id: true, nombre: true } },
             cliente: { select: USUARIO_PUBLICO_SELECT },
           },

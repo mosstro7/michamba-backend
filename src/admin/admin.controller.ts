@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Patch,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -16,6 +17,8 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminService } from './admin.service';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { UpdateActivoDto } from './dto/update-activo.dto';
+import { AdminPedidosService } from './admin-pedidos.service';
+import { BajaPedidoDto, ListarPedidosAdminDto } from './dto/pedidos-admin.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -23,7 +26,10 @@ import { UpdateActivoDto } from './dto/update-activo.dto';
 @Roles(Rol.ADMIN)
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly adminPedidos: AdminPedidosService,
+  ) {}
 
   @Get('usuarios')
   @ApiOperation({ summary: 'Listar todos los usuarios' })
@@ -52,6 +58,28 @@ export class AdminController {
     @CurrentUser() user: { id: string },
   ) {
     return this.adminService.setActivo(user.id, id, dto.activo);
+  }
+
+  @Get('pedidos')
+  @ApiOperation({
+    summary:
+      'Listar pedidos (Tanda P): filtros estado (CSV), categoriaId, q, clienteActivo; cursor y limit. Devuelve { items, nextCursor }. Incluye pedidos de clientes desactivados',
+  })
+  listarPedidos(@Query() dto: ListarPedidosAdminDto) {
+    return this.adminPedidos.listar(dto);
+  }
+
+  @Patch('pedidos/:id/baja')
+  @ApiOperation({
+    summary:
+      'Dar de baja un pedido ABIERTO con motivo (10 a 500). Queda CANCELADO con canceladoPor ADMIN; las propuestas PENDIENTE pasan a CANCELADA. 409 PEDIDO_NO_ABIERTO',
+  })
+  darDeBaja(
+    @Param('id') id: string,
+    @Body() dto: BajaPedidoDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminPedidos.darDeBaja(user.id, id, dto.motivo);
   }
 
   // Compatibilidad con el front actual: DELETE ya no borra, desactiva, y
