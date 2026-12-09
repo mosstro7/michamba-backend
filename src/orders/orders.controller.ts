@@ -79,7 +79,10 @@ export class OrdersController {
   }
 
   @Patch(':id/cancel')
-  @ApiOperation({ summary: 'Cancelar un pedido en progreso (CLIENTE o ESPECIALISTA asignado)' })
+  @ApiOperation({
+    summary:
+      'Cancelar un pedido. CLIENTE dueño: ABIERTO (motivo opcional) o EN_PROGRESO (motivo obligatorio). ESPECIALISTA asignado: EN_PROGRESO (motivo obligatorio; el pedido vuelve a ABIERTO)',
+  })
   cancel(
     @Param('id') id: string,
     @Body() dto: CancelOrderDto,

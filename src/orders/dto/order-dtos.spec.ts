@@ -59,14 +59,18 @@ describe('CreateOrderDto (Tanda P, R5)', () => {
   });
 });
 
-describe('CancelOrderDto (Tanda P, R5)', () => {
-  it('recorta el motivo y rechaza uno en blanco', async () => {
+describe('CancelOrderDto (Tanda P, R5 y decisión 3a)', () => {
+  it('recorta el motivo; en blanco queda vacío (el servicio decide si hace falta)', async () => {
     const ok = await parsear(CancelOrderDto, { motivo: '  No puedo  ' });
     expect(ok.campos).toEqual([]);
     expect(ok.dto.motivo).toBe('No puedo');
-    expect((await parsear(CancelOrderDto, { motivo: '   ' })).campos).toEqual([
-      'motivo',
-    ]);
+    const blanco = await parsear(CancelOrderDto, { motivo: '   ' });
+    expect(blanco.campos).toEqual([]);
+    expect(blanco.dto.motivo).toBe('');
+  });
+
+  it('el motivo es opcional (pedido ABIERTO)', async () => {
+    expect((await parsear(CancelOrderDto, {})).campos).toEqual([]);
   });
 
   it('rechaza un motivo de más de 500', async () => {

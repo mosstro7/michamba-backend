@@ -95,9 +95,11 @@ export const CLAVES_USUARIO_EN_METADATA = [
   'solicitanteId',
   'reportadoId',
   'especialistasRechazados',
+  'especialistasAfectados',
 ] as const;
 
 /** Las de CLAVES_USUARIO_EN_METADATA que guardan un array de ids. */
 export const CLAVES_LISTA_DE_USUARIOS: ReadonlySet<string> = new Set([
   'especialistasRechazados',
+  'especialistasAfectados',
 ]);
