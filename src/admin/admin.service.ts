@@ -21,6 +21,7 @@ export class AdminService {
       select: {
         id: true,
         nombre: true,
+        apellido: true, // Tanda P (aditivo)
         email: true,
         rol: true,
         activo: true,
