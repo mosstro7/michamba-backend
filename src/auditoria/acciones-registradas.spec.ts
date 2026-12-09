@@ -98,6 +98,8 @@ function prismaFalso(config: Record<string, unknown>) {
       },
     );
   const db: Record<string, unknown> = {
+    // bloquearPedidoAbierto (Tanda P): el pedido está ABIERTO.
+    $queryRaw: () => Promise.resolve([{ id: 'ped1' }]),
     $transaction: async (arg: unknown) => {
       if (typeof arg === 'function') {
         enTx = true;
@@ -318,7 +320,10 @@ const escenarios: [string, () => Promise<unknown>][] = [
     'editar propuesta',
     () =>
       new ProposalsService(
-        prismaFalso({ 'propuesta.findUnique': PROPUESTA }),
+        prismaFalso({
+          'propuesta.findUnique': PROPUESTA,
+          'propuesta.updateMany': { count: 1 },
+        }),
         notifications,
       ).update('prop1', 'esp1', Rol.ESPECIALISTA, {
         precio: 1500,
