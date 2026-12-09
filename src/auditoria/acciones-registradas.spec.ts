@@ -256,6 +256,27 @@ const escenarios: [string, () => Promise<unknown>][] = [
       ),
   ],
   [
+    'editar pedido',
+    () =>
+      new OrdersService(
+        prismaFalso({
+          'pedido.findUnique': { clienteId: 'cli1', estado: EstadoPedido.ABIERTO },
+          'propuesta.count': 0,
+          'pedido.findUniqueOrThrow': {
+            titulo: 'Mesa',
+            descripcion: 'x',
+            barrio: 'Palermo',
+            costoAproximado: null,
+          },
+          'pedido.update': { id: 'ped1', costoAproximado: 5000 },
+        }),
+        notifications,
+      ).editar('ped1', 'cli1', {
+        titulo: 'Mesa nueva de roble',
+        costoAproximado: 5000,
+      }),
+  ],
+  [
     'cliente cancela',
     () =>
       new OrdersService(
@@ -683,6 +704,7 @@ describe('Auditoría: todas las acciones', () => {
       'Ilegible',
       'Me insultó',
       'Otro texto',
+      'Mesa nueva de roble',
       'secreto/x',
       'dni-ana.pdf',
       'https://firmada',

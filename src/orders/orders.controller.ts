@@ -10,6 +10,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FeedOrdersDto } from './dto/feed-orders.dto';
+import { UpdateOrderDto } from './dto/update-order.dto';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
@@ -64,6 +65,21 @@ export class OrdersController {
     @CurrentUser() user: { id: string; rol: Rol },
   ) {
     return this.ordersService.findOne(id, user.id, user.rol);
+  }
+
+  @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @ApiOperation({
+    summary:
+      'Editar título, descripción, barrio o costo aproximado (null lo borra) de un pedido ABIERTO sin propuestas PENDIENTE (solo CLIENTE dueño). 409 PEDIDO_CON_PROPUESTAS o PEDIDO_NO_ABIERTO',
+  })
+  editar(
+    @Param('id') id: string,
+    @Body() dto: UpdateOrderDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.ordersService.editar(id, user.id, dto);
   }
 
   @Patch(':id/finalizar')

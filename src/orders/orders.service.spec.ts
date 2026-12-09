@@ -693,3 +693,149 @@ describe('OrdersService.findOne: motivoCancelacion (decisión 7a)', () => {
     expect(admin).toHaveProperty('motivoCancelacion', CANCELADO.motivoCancelacion);
   });
 });
+
+// Tanda P: editar un pedido ABIERTO sin propuestas PENDIENTE.
+describe('OrdersService.editar (Tanda P)', () => {
+  const ACTUAL = {
+    titulo: 'Pérdida',
+    descripcion: 'Gotea',
+    barrio: 'Palermo',
+    costoAproximado: null as number | null,
+  };
+
+  const crearEdicion = () => {
+    const prisma = {
+      pedido: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ clienteId: 'cli1', estado: 'ABIERTO' }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(ACTUAL),
+        update: jest.fn(({ data }) =>
+          Promise.resolve({ id: 'ped1', ...ACTUAL, ...data }),
+        ),
+      },
+      propuesta: { count: jest.fn().mockResolvedValue(0) },
+      registroAuditoria: {
+        create: jest.fn().mockResolvedValue({ id: 'reg1' }),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ped1' }]),
+      $transaction: jest.fn(),
+    };
+    prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+      fn(prisma),
+    );
+    const service = new OrdersService(
+      prisma as unknown as PrismaService,
+      {} as NotificationsService,
+    );
+    return { prisma, service };
+  };
+
+  it('actualiza solo lo que cambió y registra los nombres de campo, sin textos', async () => {
+    const { prisma, service } = crearEdicion();
+
+    const r = await service.editar('ped1', 'cli1', {
+      titulo: 'Pérdida en la cocina',
+      barrio: 'Palermo', // igual: no cuenta como cambio
+      costoAproximado: 8000,
+    });
+
+    expect(r).toMatchObject({ titulo: 'Pérdida en la cocina', costoAproximado: 8000 });
+    expect(prisma.pedido.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'ped1' },
+      data: { titulo: 'Pérdida en la cocina', costoAproximado: 8000 },
+    });
+    expect(prisma.pedido.update.mock.calls[0][0].data).not.toHaveProperty('barrio');
+    const reg = prisma.registroAuditoria.create.mock.calls[0][0].data;
+    expect(reg).toMatchObject({
+      accion: 'PEDIDO_EDITADO',
+      entidad: 'PEDIDO',
+      entidadId: 'ped1',
+      pedidoId: 'ped1',
+      actorRol: 'CLIENTE',
+      metadata: {
+        campos: ['titulo', 'costoAproximado'],
+        costoAproximado: { de: null, a: 8000 },
+      },
+    });
+    expect(JSON.stringify(reg.metadata)).not.toContain('cocina');
+  });
+
+  it('costoAproximado null lo borra', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.pedido.findUniqueOrThrow.mockResolvedValue({ ...ACTUAL, costoAproximado: 5000 });
+
+    await service.editar('ped1', 'cli1', { costoAproximado: null });
+
+    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({ costoAproximado: null });
+  });
+
+  it('con propuestas PENDIENTE: 409 PEDIDO_CON_PROPUESTAS sin escribir', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.propuesta.count.mockResolvedValue(2);
+
+    const e = await service
+      .editar('ped1', 'cli1', { titulo: 'Otro' })
+      .catch((x: ConflictException) => x);
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect((e as ConflictException).getResponse()).toMatchObject({
+      code: 'PEDIDO_CON_PROPUESTAS',
+      pendientes: 2,
+    });
+    expect(prisma.propuesta.count.mock.calls[0][0].where).toEqual({
+      pedidoId: 'ped1',
+      estado: 'PENDIENTE',
+    });
+    expect(prisma.pedido.update).not.toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+  });
+
+  it('el lock va antes del count de pendientes', async () => {
+    const { prisma, service } = crearEdicion();
+
+    await service.editar('ped1', 'cli1', { titulo: 'Otro' });
+
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.propuesta.count.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('si bajo el lock ya no está ABIERTO: 409 PEDIDO_NO_ABIERTO', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    const e = await service
+      .editar('ped1', 'cli1', { titulo: 'Otro' })
+      .catch((x: ConflictException) => x);
+
+    expect((e as ConflictException).getResponse()).toMatchObject({
+      code: 'PEDIDO_NO_ABIERTO',
+    });
+    expect(prisma.pedido.update).not.toHaveBeenCalled();
+  });
+
+  it('EN_PROGRESO: 409 PEDIDO_NO_ABIERTO sin abrir la transacción', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.pedido.findUnique.mockResolvedValue({ clienteId: 'cli1', estado: 'EN_PROGRESO' });
+
+    await expect(
+      service.editar('ped1', 'cli1', { titulo: 'Otro' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('otro cliente: 403; sin campos o sin cambios: 400', async () => {
+    const { service } = crearEdicion();
+
+    await expect(
+      service.editar('ped1', 'cli2', { titulo: 'Otro' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.editar('ped1', 'cli1', {})).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(
+      service.editar('ped1', 'cli1', { titulo: 'Pérdida' }),
+    ).rejects.toThrow('El pedido no tiene cambios');
+  });
+});

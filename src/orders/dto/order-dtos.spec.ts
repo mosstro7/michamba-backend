@@ -2,6 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CancelOrderDto } from './cancel-order.dto';
 import { CreateOrderDto } from './create-order.dto';
+import { UpdateOrderDto } from './update-order.dto';
 
 const parsear = async <T extends object>(
   clase: new () => T,
@@ -78,5 +79,32 @@ describe('CancelOrderDto (Tanda P, R5 y decisión 3a)', () => {
       motivo: 'x'.repeat(501),
     });
     expect(campos).toEqual(['motivo']);
+  });
+});
+
+describe('UpdateOrderDto (Tanda P)', () => {
+  it('todo opcional; recorta; costo null es válido (lo borra)', async () => {
+    const { dto, campos } = await parsear(UpdateOrderDto, {
+      titulo: '  Nuevo  ',
+      costoAproximado: null,
+    });
+    expect(campos).toEqual([]);
+    expect(dto.titulo).toBe('Nuevo');
+    expect(dto.costoAproximado).toBeNull();
+    expect(dto.barrio).toBeUndefined();
+  });
+
+  it('un texto null, vacío o largo es inválido', async () => {
+    const { campos } = await parsear(UpdateOrderDto, {
+      titulo: null,
+      descripcion: '  ',
+      barrio: 'x'.repeat(61),
+    });
+    expect(campos.sort()).toEqual(['barrio', 'descripcion', 'titulo']);
+  });
+
+  it('costo negativo es inválido', async () => {
+    const { campos } = await parsear(UpdateOrderDto, { costoAproximado: -1 });
+    expect(campos).toEqual(['costoAproximado']);
   });
 });
