@@ -9,7 +9,9 @@ export const ACCIONES_AUDITORIA = [
   'OFICIOS_CARGADOS',
   // Pedidos
   'PEDIDO_CREADO',
+  'PEDIDO_EDITADO',
   'PEDIDO_CANCELADO',
+  'PEDIDO_DADO_DE_BAJA',
   'PEDIDO_FINALIZADO',
   'TRABAJO_ABANDONADO',
   // Propuestas
@@ -38,6 +40,7 @@ export const ACCIONES_AUDITORIA = [
   'PLAN_CAMBIADO',
   'USUARIO_DESACTIVADO',
   'USUARIO_REACTIVADO',
+  'AVISO_ENVIADO',
 ] as const;
 
 export type AccionAuditoria = (typeof ACCIONES_AUDITORIA)[number];
@@ -95,9 +98,11 @@ export const CLAVES_USUARIO_EN_METADATA = [
   'solicitanteId',
   'reportadoId',
   'especialistasRechazados',
+  'especialistasAfectados',
 ] as const;
 
 /** Las de CLAVES_USUARIO_EN_METADATA que guardan un array de ids. */
 export const CLAVES_LISTA_DE_USUARIOS: ReadonlySet<string> = new Set([
   'especialistasRechazados',
+  'especialistasAfectados',
 ]);

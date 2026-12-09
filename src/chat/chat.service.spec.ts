@@ -1,6 +1,6 @@
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { ChatService } from './chat.service';
+import { ChatService, chatCerrado } from './chat.service';
 
 const CHAT = {
   id: 'chat1',
@@ -91,6 +91,52 @@ describe('ChatService.getChat: bloque resena', () => {
 
     expect(prisma.propuesta.findFirst.mock.calls[0][0].orderBy).toEqual({
       createdAt: 'desc',
+    });
+  });
+});
+
+describe('chatCerrado (Tanda P)', () => {
+  const casos: [string, Parameters<typeof chatCerrado>, boolean][] = [
+    ['sin propuesta: abierto', [null, 'ABIERTO'], false],
+    ['PENDIENTE en pedido ABIERTO: abierto', [{ estado: 'PENDIENTE', desenlace: null }, 'ABIERTO'], false],
+    ['RECHAZADA: cerrado', [{ estado: 'RECHAZADA', desenlace: null }, 'EN_PROGRESO'], true],
+    ['CANCELADA sin desenlace (pedido cancelado ABIERTO): cerrado', [{ estado: 'CANCELADA', desenlace: null }, 'CANCELADO'], true],
+    ['RETIRADA en un pedido CANCELADO: cerrado', [{ estado: 'RETIRADA', desenlace: null }, 'CANCELADO'], true],
+    ['RETIRADA en un pedido FINALIZADO: cerrado', [{ estado: 'RETIRADA', desenlace: null }, 'FINALIZADO'], true],
+    ['RETIRADA en un pedido ABIERTO (reactivable): abierto', [{ estado: 'RETIRADA', desenlace: null }, 'ABIERTO'], false],
+    ['CANCELADA con desenlace (trabajo aceptado y cancelado): abierto para la reseña', [{ estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' }, 'CANCELADO'], false],
+    ['ACEPTADA con desenlace FINALIZADO: abierto', [{ estado: 'ACEPTADA', desenlace: 'FINALIZADO' }, 'FINALIZADO'], false],
+    ['abandonada (RETIRADA con desenlace) en pedido ABIERTO: abierto', [{ estado: 'RETIRADA', desenlace: 'ESPECIALISTA_SE_RETIRO' }, 'ABIERTO'], false],
+  ];
+
+  it.each(casos)('%s', (_n, args, esperado) => {
+    expect(chatCerrado(...args)).toBe(esperado);
+  });
+
+  it('isChatClosed lee el estado del pedido y el desenlace', async () => {
+    const prisma = {
+      chat: {
+        findUnique: jest.fn().mockResolvedValue({
+          pedidoId: 'ped1',
+          especialistaId: 'esp1',
+          pedido: { estado: 'CANCELADO' },
+        }),
+      },
+      propuesta: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ estado: 'CANCELADA', desenlace: null }),
+      },
+    };
+    const service = new ChatService(
+      prisma as unknown as PrismaService,
+      {} as NotificationsService,
+    );
+
+    await expect(service.isChatClosed('chat1')).resolves.toBe(true);
+    expect(prisma.propuesta.findFirst.mock.calls[0][0].select).toEqual({
+      estado: true,
+      desenlace: true,
     });
   });
 });

@@ -3,7 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EstadoPropuesta, Prisma, Rol } from '@prisma/client';
+import {
+  DesenlaceTrabajo,
+  EstadoPedido,
+  EstadoPropuesta,
+  Prisma,
+  Rol,
+} from '@prisma/client';
 import { direccionDe } from '../calificaciones/calificaciones.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -13,6 +19,30 @@ import {
   ESPECIALISTA_PUBLICO_SELECT,
   USUARIO_PUBLICO_SELECT,
 } from '../users/usuario-publico';
+
+/**
+ * Cuándo un chat está cerrado (no se pueden mandar mensajes), según la última
+ * propuesta del especialista en el pedido y el estado del pedido:
+ * - la propuesta fue RECHAZADA (como antes de la Tanda P);
+ * - Tanda P: la propuesta nunca se aceptó (desenlace null) y el pedido ya
+ *   terminó (CANCELADO o FINALIZADO). Cubre la CANCELADA sin desenlace (pedido
+ *   cancelado o dado de baja estando ABIERTO) y la RETIRADA de un pedido que
+ *   después se cerró.
+ * Un trabajo aceptado que terminó (desenlace no null) sigue abierto, para
+ * coordinar la reseña. Sin propuesta, abierto (como antes).
+ */
+export function chatCerrado(
+  propuesta: { estado: EstadoPropuesta; desenlace: DesenlaceTrabajo | null } | null,
+  estadoPedido: EstadoPedido | undefined,
+): boolean {
+  if (!propuesta) return false;
+  if (propuesta.estado === EstadoPropuesta.RECHAZADA) return true;
+  return (
+    propuesta.desenlace === null &&
+    (estadoPedido === EstadoPedido.CANCELADO ||
+      estadoPedido === EstadoPedido.FINALIZADO)
+  );
+}
 
 const PEDIDO_DE_CHAT_SELECT = {
   id: true,
@@ -159,6 +189,9 @@ export class ChatService {
       especialista: aplanarEspecialista(chatData.especialista),
       propuesta,
       resena,
+      // Tanda P: la misma regla que frena send_message, para que el front no
+      // la repita.
+      cerrado: chatCerrado(propuesta, chatData.pedido?.estado),
     };
   }
 
@@ -217,15 +250,19 @@ export class ChatService {
   async isChatClosed(chatId: string): Promise<boolean> {
     const chat = await this.prisma.chat.findUnique({
       where: { id: chatId },
-      select: { pedidoId: true, especialistaId: true },
+      select: {
+        pedidoId: true,
+        especialistaId: true,
+        pedido: { select: { estado: true } },
+      },
     });
     if (!chat) return true;
     const propuesta = await this.prisma.propuesta.findFirst({
       where: { pedidoId: chat.pedidoId, especialistaId: chat.especialistaId },
-      select: { estado: true },
+      select: { estado: true, desenlace: true },
       orderBy: { createdAt: 'desc' },
     });
-    return propuesta?.estado === EstadoPropuesta.RECHAZADA;
+    return chatCerrado(propuesta, chat.pedido.estado);
   }
 
   async saveMessage(chatId: string, senderId: string, content: string) {

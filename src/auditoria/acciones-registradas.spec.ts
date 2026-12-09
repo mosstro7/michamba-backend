@@ -21,6 +21,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from '../admin/admin.service';
+import { AdminPedidosService } from '../admin/admin-pedidos.service';
 import { AuthService } from '../auth/auth.service';
 import { CalificacionesService } from '../calificaciones/calificaciones.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
@@ -98,6 +99,8 @@ function prismaFalso(config: Record<string, unknown>) {
       },
     );
   const db: Record<string, unknown> = {
+    // bloquearPedidoAbierto (Tanda P): el pedido está ABIERTO.
+    $queryRaw: () => Promise.resolve([{ id: 'ped1' }]),
     $transaction: async (arg: unknown) => {
       if (typeof arg === 'function') {
         enTx = true;
@@ -254,6 +257,56 @@ const escenarios: [string, () => Promise<unknown>][] = [
       ),
   ],
   [
+    'editar pedido',
+    () =>
+      new OrdersService(
+        prismaFalso({
+          'pedido.findUnique': { clienteId: 'cli1', estado: EstadoPedido.ABIERTO },
+          'propuesta.count': 0,
+          'pedido.findUniqueOrThrow': {
+            titulo: 'Mesa',
+            descripcion: 'x',
+            barrio: 'Palermo',
+            costoAproximado: null,
+          },
+          'pedido.update': { id: 'ped1', costoAproximado: 5000 },
+        }),
+        notifications,
+      ).editar('ped1', 'cli1', {
+        titulo: 'Mesa nueva de roble',
+        costoAproximado: 5000,
+      }),
+  ],
+  [
+    'admin manda un aviso',
+    () =>
+      new AdminService(
+        prismaFalso({
+          'usuario.findUnique': { rol: Rol.CLIENTE, activo: true },
+          'notificacion.create': { id: 'not1' },
+        }),
+        { ...realtimeFalso, emitToUser: jest.fn() } as unknown as RealtimeService,
+      ).enviarAviso('adm1', 'cli1', 'Aviso privado del admin'),
+  ],
+  [
+    'admin da de baja un pedido',
+    () =>
+      new AdminPedidosService(
+        prismaFalso({
+          'pedido.findUnique': {
+            ...PEDIDO_EN_PROGRESO,
+            estado: EstadoPedido.ABIERTO,
+          },
+          'pedido.updateMany': { count: 1 },
+          'propuesta.updateManyAndReturn': [
+            { id: 'prop1', especialistaId: 'esp1' },
+          ],
+          'solicitudCambio.updateManyAndReturn': [],
+        }),
+        notifications,
+      ).darDeBaja('adm1', 'ped1', 'Baja por moderación'),
+  ],
+  [
     'cliente cancela',
     () =>
       new OrdersService(
@@ -318,7 +371,10 @@ const escenarios: [string, () => Promise<unknown>][] = [
     'editar propuesta',
     () =>
       new ProposalsService(
-        prismaFalso({ 'propuesta.findUnique': PROPUESTA }),
+        prismaFalso({
+          'propuesta.findUnique': PROPUESTA,
+          'propuesta.updateMany': { count: 1 },
+        }),
         notifications,
       ).update('prop1', 'esp1', Rol.ESPECIALISTA, {
         precio: 1500,
@@ -678,6 +734,9 @@ describe('Auditoría: todas las acciones', () => {
       'Ilegible',
       'Me insultó',
       'Otro texto',
+      'Mesa nueva de roble',
+      'Baja por moderación',
+      'Aviso privado del admin',
       'secreto/x',
       'dni-ana.pdf',
       'https://firmada',

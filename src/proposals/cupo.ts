@@ -1,4 +1,4 @@
-import { Plan } from '@prisma/client';
+import { EstadoPropuesta, Plan, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 export const LIMITE_PROPUESTAS_GRATUITO = 5;
@@ -19,8 +19,9 @@ type PrismaCupo = Pick<PrismaService, 'perfilEspecialista' | 'propuesta'>;
 
 /**
  * Plan gratuito: 5 propuestas nuevas cada 30 días (ventana móvil). Cuentan las
- * propuestas creadas en la ventana en cualquier estado; editar o reactivar no
- * crea una propuesta, así que no consume cupo. Sin PerfilEspecialista => GRATUITO.
+ * propuestas creadas en la ventana en cualquier estado, menos las CANCELADA sin
+ * desenlace (Tanda P); editar o reactivar no crea una propuesta, así que no
+ * consume cupo. Sin PerfilEspecialista => GRATUITO.
  */
 export async function calcularCupo(
   prisma: PrismaCupo,
@@ -28,7 +29,14 @@ export async function calcularCupo(
   ahora: Date = new Date(),
 ): Promise<CupoPropuestas> {
   const desde = new Date(ahora.getTime() - VENTANA_MS);
-  const enVentana = { especialistaId, createdAt: { gt: desde } };
+  // Decisión 2a (Tanda P): una CANCELADA sin desenlace se cerró porque el
+  // cliente canceló el pedido ABIERTO o el admin lo dio de baja; el cupo se
+  // devuelve. La CANCELADA con desenlace (trabajo aceptado) sigue contando.
+  const enVentana: Prisma.PropuestaWhereInput = {
+    especialistaId,
+    createdAt: { gt: desde },
+    NOT: { estado: EstadoPropuesta.CANCELADA, desenlace: null },
+  };
 
   const [perfil, usadas] = await Promise.all([
     prisma.perfilEspecialista.findUnique({

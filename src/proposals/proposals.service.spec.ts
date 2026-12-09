@@ -52,6 +52,8 @@ const crear = (oficios: string[]) => {
         .fn()
         .mockResolvedValue(oficios.map((categoriaId) => ({ categoriaId }))),
     },
+    // bloquearPedidoAbierto: por defecto el pedido está ABIERTO.
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'ped1' }]),
     $transaction: jest.fn(),
   };
   // Interactiva: se ejecuta el callback con el mismo mock como tx.
@@ -578,5 +580,137 @@ describe('ProposalsService.findByOrder: reputación del especialista', () => {
       calificacion: { promedio: null, cantidad: 0 },
       perfil: { ratingPromedio: 0 },
     });
+  });
+});
+
+// R1 y R2 (Tanda P): proponer, reactivar y editar toman el lock del pedido
+// ABIERTO dentro de la transacción y escriben con condición.
+describe('ProposalsService: lock del pedido (R1/R2)', () => {
+  const PREMIUM = {
+    plan: 'PREMIUM',
+    usadas: 0,
+    limite: null,
+    proximaLiberacion: null,
+  };
+  const EDITABLE = {
+    id: 'prop1',
+    especialistaId: 'esp1',
+    pedidoId: 'ped1',
+    descripcion: 'Hola',
+    precioOferta: 1000,
+    estado: EstadoPropuesta.PENDIENTE,
+    desenlace: null,
+    version: 3,
+    pedido: { clienteId: 'cli1', titulo: 'Prueba', estado: EstadoPedido.ABIERTO },
+  };
+
+  it('create: si bajo el lock el pedido ya no está ABIERTO, 409 sin crear ni notificar', async () => {
+    (calcularCupo as jest.Mock).mockResolvedValue(PREMIUM);
+    const { prisma, service, notifications } = crear(['cat-carp']);
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    const e = await capturar(service.create(DTO, 'esp1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.message).toBe('El pedido ya no está abierto');
+    expect(prisma.propuesta.create).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('create: el lock va antes del insert y el duplicado se repite bajo el lock', async () => {
+    (calcularCupo as jest.Mock).mockResolvedValue(PREMIUM);
+    const { prisma, service } = crear(['cat-carp']);
+    // Primera lectura (fuera): no hay; segunda (bajo el lock): ya hay una.
+    prisma.propuesta.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'otra' });
+
+    const e = await capturar(service.create(DTO, 'esp1'));
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.message).toBe('Ya enviaste una propuesta para este pedido');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.propuesta.create).not.toHaveBeenCalled();
+  });
+
+  it('el lock es SELECT … FOR UPDATE del pedido ABIERTO', async () => {
+    (calcularCupo as jest.Mock).mockResolvedValue(PREMIUM);
+    const { prisma, service } = crear(['cat-carp']);
+
+    await service.create(DTO, 'esp1');
+
+    const [partes, pedidoId] = prisma.$queryRaw.mock.calls[0];
+    const sql = (partes as string[]).join('?').replace(/\s+/g, ' ');
+    expect(sql).toContain("estado = 'ABIERTO'");
+    expect(sql).toContain('FOR UPDATE');
+    expect(pedidoId).toBe('ped1');
+  });
+
+  it('update: UPDATE condicionado a versión, estado y sin desenlace', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique
+      .mockResolvedValueOnce(EDITABLE)
+      .mockResolvedValueOnce({ id: 'prop1', version: 4 });
+
+    await service.update('prop1', 'esp1', Rol.ESPECIALISTA, { precio: 1500 });
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.propuesta.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'prop1',
+      especialistaId: 'esp1',
+      version: 3,
+      estado: EstadoPropuesta.PENDIENTE,
+      desenlace: null,
+    });
+    expect(prisma.propuestaVersion.create).toHaveBeenCalledWith({
+      data: { propuestaId: 'prop1', version: 4, precio: 1500, mensaje: 'Hola' },
+    });
+  });
+
+  it('update: si otra escritura ganó (count 0), 409 sin versión, registro ni aviso', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce(EDITABLE);
+    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+
+    const e = await capturar(
+      service.update('prop1', 'esp1', Rol.ESPECIALISTA, { precio: 1500 }),
+    );
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(prisma.propuestaVersion.create).not.toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('update: si bajo el lock el pedido ya no está ABIERTO, 409 sin escribir', async () => {
+    const { prisma, service } = crear([]);
+    prisma.propuesta.findUnique.mockResolvedValueOnce({
+      ...EDITABLE,
+      estado: EstadoPropuesta.RETIRADA,
+    });
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    const e = await capturar(
+      service.update('prop1', 'esp1', Rol.ESPECIALISTA, { precio: 1500 }),
+    );
+
+    expect(e.message).toBe('El pedido ya no está abierto');
+    expect(prisma.propuesta.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('reactivar: si bajo el lock el pedido ya no está ABIERTO, 409 sin escribir', async () => {
+    const { prisma, service, notifications } = crear([]);
+    prisma.$queryRaw.mockResolvedValue([]);
+    prisma.propuesta.findUnique.mockResolvedValue({
+      ...EDITABLE,
+      estado: EstadoPropuesta.RETIRADA,
+      pedido: { ...EDITABLE.pedido, estado: EstadoPedido.CANCELADO },
+    });
+
+    const e = await capturar(service.reactivar('prop1', 'esp1'));
+
+    expect(e.message).toBe('El pedido ya no está abierto');
+    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
   });
 });

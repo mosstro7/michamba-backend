@@ -315,6 +315,9 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
       registroAuditoria: {
         create: jest.fn().mockResolvedValue({ id: 'reg1' }),
       },
+      solicitudCambio: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([]),
+      },
       $transaction: jest.fn(),
     };
     prisma.$transaction.mockImplementation((arg: unknown) =>
@@ -374,7 +377,12 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
       where: { id: 'ped1', clienteId: 'cli1', estado: 'EN_PROGRESO' },
-      data: { estado: 'CANCELADO' },
+      data: {
+        estado: 'CANCELADO',
+        canceladoPor: 'CLIENTE',
+        motivoCancelacion: 'motivo',
+        canceladoEn: expect.any(Date),
+      },
     });
     expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0]).toMatchObject({
       where: { pedidoId: 'ped1', estado: 'ACEPTADA' },
@@ -480,5 +488,354 @@ describe('OrdersService: reputación y privacidad de cliente.calificacion', () =
     for (const [args] of prisma.calificacion.groupBy.mock.calls) {
       expect(args.by).not.toContain('clienteId');
     }
+  });
+});
+
+// Tanda P: el cliente cancela un pedido ABIERTO.
+describe('OrdersService.cancel: pedido ABIERTO (Tanda P)', () => {
+  const ABIERTO = {
+    id: 'ped1',
+    titulo: 'Prueba',
+    clienteId: 'cli1',
+    estado: 'ABIERTO',
+  };
+
+  const crearAbierto = () => {
+    const prisma = {
+      pedido: {
+        findUnique: jest.fn().mockResolvedValue(ABIERTO),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      propuesta: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([
+          { id: 'prop1', especialistaId: 'esp1' },
+          { id: 'prop2', especialistaId: 'esp2' },
+        ]),
+      },
+      solicitudCambio: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([{ id: 'sol1' }]),
+      },
+      registroAuditoria: {
+        create: jest.fn().mockResolvedValue({ id: 'reg1' }),
+      },
+      $transaction: jest.fn(),
+    };
+    prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+      fn(prisma),
+    );
+    const notifications = { notify: jest.fn() };
+    const service = new OrdersService(
+      prisma as unknown as PrismaService,
+      notifications as unknown as NotificationsService,
+    );
+    return { prisma, notifications, service };
+  };
+
+  it('pedido primero y condicional; PENDIENTE a CANCELADA sin desenlace; solicitud de rubro cancelada', async () => {
+    const { prisma, service } = crearAbierto();
+
+    const r = await service.cancel('ped1', 'cli1', Rol.CLIENTE, '  Ya lo arreglé  ');
+
+    expect(r).toEqual({ estado: 'CANCELADO' });
+    expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'ped1', estado: 'ABIERTO', clienteId: 'cli1' },
+      data: {
+        estado: 'CANCELADO',
+        canceladoPor: 'CLIENTE',
+        motivoCancelacion: 'Ya lo arreglé',
+        canceladoEn: expect.any(Date),
+      },
+    });
+    const prop = prisma.propuesta.updateManyAndReturn.mock.calls[0][0];
+    expect(prop.where).toEqual({ pedidoId: 'ped1', estado: 'PENDIENTE' });
+    expect(prop.data).toEqual({ estado: 'CANCELADA' }); // sin desenlace
+    expect(prisma.solicitudCambio.updateManyAndReturn).toHaveBeenCalledTimes(1);
+    // El pedido se escribe antes que las propuestas (lock de la fila).
+    expect(prisma.pedido.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.propuesta.updateManyAndReturn.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('registra PEDIDO_CANCELADO de ABIERTO sin el texto del motivo', async () => {
+    const { prisma, service } = crearAbierto();
+
+    await service.cancel('ped1', 'cli1', Rol.CLIENTE, 'Ya lo arreglé');
+
+    const data = prisma.registroAuditoria.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      actorId: 'cli1',
+      actorRol: 'CLIENTE',
+      accion: 'PEDIDO_CANCELADO',
+      entidad: 'PEDIDO',
+      entidadId: 'ped1',
+      pedidoId: 'ped1',
+      metadata: {
+        de: 'ABIERTO',
+        a: 'CANCELADO',
+        propuestasCanceladas: ['prop1', 'prop2'],
+        especialistasAfectados: ['esp1', 'esp2'],
+        solicitudRubroCancelada: 'sol1',
+        conMotivo: true,
+      },
+    });
+    expect(JSON.stringify(data.metadata)).not.toContain('arreglé');
+  });
+
+  it('avisa a los especialistas que tenían PENDIENTE, con el motivo si hay', async () => {
+    const { notifications, service } = crearAbierto();
+
+    await service.cancel('ped1', 'cli1', Rol.CLIENTE, 'Ya lo arreglé');
+
+    expect(notifications.notify).toHaveBeenCalledWith(
+      ['esp1', 'esp2'],
+      {
+        tipo: 'PEDIDO_CANCELADO',
+        contenido:
+          'El cliente canceló el pedido "Prueba". Tu propuesta quedó cerrada y no te consume cupo. Motivo: "Ya lo arreglé".',
+        pedidoId: 'ped1',
+      },
+      'cli1',
+    );
+  });
+
+  it('sin motivo (o en blanco): se guarda null y el aviso no lo menciona', async () => {
+    const { prisma, notifications, service } = crearAbierto();
+
+    await service.cancel('ped1', 'cli1', Rol.CLIENTE, '   ');
+
+    expect(prisma.pedido.updateMany.mock.calls[0][0].data.motivoCancelacion).toBeNull();
+    expect(
+      prisma.registroAuditoria.create.mock.calls[0][0].data.metadata.conMotivo,
+    ).toBe(false);
+    expect(notifications.notify.mock.calls[0][1].contenido).not.toContain('Motivo');
+  });
+
+  it('si lo aceptaron o cancelaron en el medio: 409 sin tocar propuestas ni avisar', async () => {
+    const { prisma, notifications, service } = crearAbierto();
+    prisma.pedido.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.cancel('ped1', 'cli1', Rol.CLIENTE),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('un CLIENTE que no es el dueño: 403', async () => {
+    const { prisma, service } = crearAbierto();
+
+    await expect(
+      service.cancel('ped1', 'cli2', Rol.CLIENTE),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('un ESPECIALISTA no cancela un pedido ABIERTO: 400', async () => {
+    const { prisma, service } = crearAbierto();
+
+    await expect(
+      service.cancel('ped1', 'esp1', Rol.ESPECIALISTA, 'motivo'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('EN_PROGRESO sigue exigiendo motivo: 400 sin escribir', async () => {
+    const { prisma, service } = crearAbierto();
+    prisma.pedido.findUnique.mockResolvedValue({ ...ABIERTO, estado: 'EN_PROGRESO' });
+
+    await expect(
+      service.cancel('ped1', 'cli1', Rol.CLIENTE, '  '),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('FINALIZADO o CANCELADO: 400', async () => {
+    const { prisma, service } = crearAbierto();
+    prisma.pedido.findUnique.mockResolvedValue({ ...ABIERTO, estado: 'FINALIZADO' });
+
+    await expect(
+      service.cancel('ped1', 'cli1', Rol.CLIENTE, 'x'),
+    ).rejects.toThrow('Solo se puede cancelar un pedido abierto o en progreso');
+  });
+});
+
+describe('OrdersService.findOne: motivoCancelacion (decisión 7a)', () => {
+  const CANCELADO = {
+    id: 'ped1',
+    clienteId: 'cli1',
+    estado: 'CANCELADO',
+    canceladoPor: 'ADMIN',
+    motivoCancelacion: 'Datos de contacto en la descripción',
+    canceladoEn: new Date('2026-12-08T22:00:00Z'),
+    propuestas: [],
+  };
+
+  it('el ESPECIALISTA no lo recibe; sí canceladoPor y canceladoEn', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(CANCELADO);
+
+    const r = await service.findOne('ped1', 'esp1', Rol.ESPECIALISTA);
+
+    expect(r).not.toHaveProperty('motivoCancelacion');
+    expect(r).toMatchObject({ canceladoPor: 'ADMIN', estado: 'CANCELADO' });
+    expect(r.canceladoEn).toEqual(CANCELADO.canceladoEn);
+  });
+
+  it('el CLIENTE dueño y el ADMIN sí lo reciben', async () => {
+    const { prisma, service } = crear();
+    prisma.pedido.findUnique.mockResolvedValue(CANCELADO);
+
+    const cliente = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
+    const admin = await service.findOne('ped1', 'adm1', Rol.ADMIN);
+
+    expect(cliente).toHaveProperty('motivoCancelacion', CANCELADO.motivoCancelacion);
+    expect(admin).toHaveProperty('motivoCancelacion', CANCELADO.motivoCancelacion);
+  });
+});
+
+// Tanda P: editar un pedido ABIERTO sin propuestas PENDIENTE.
+describe('OrdersService.editar (Tanda P)', () => {
+  const ACTUAL = {
+    titulo: 'Pérdida',
+    descripcion: 'Gotea',
+    barrio: 'Palermo',
+    costoAproximado: null as number | null,
+  };
+
+  const crearEdicion = () => {
+    const prisma = {
+      pedido: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ clienteId: 'cli1', estado: 'ABIERTO' }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(ACTUAL),
+        update: jest.fn(({ data }) =>
+          Promise.resolve({ id: 'ped1', ...ACTUAL, ...data }),
+        ),
+      },
+      propuesta: { count: jest.fn().mockResolvedValue(0) },
+      registroAuditoria: {
+        create: jest.fn().mockResolvedValue({ id: 'reg1' }),
+      },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ped1' }]),
+      $transaction: jest.fn(),
+    };
+    prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+      fn(prisma),
+    );
+    const service = new OrdersService(
+      prisma as unknown as PrismaService,
+      {} as NotificationsService,
+    );
+    return { prisma, service };
+  };
+
+  it('actualiza solo lo que cambió y registra los nombres de campo, sin textos', async () => {
+    const { prisma, service } = crearEdicion();
+
+    const r = await service.editar('ped1', 'cli1', {
+      titulo: 'Pérdida en la cocina',
+      barrio: 'Palermo', // igual: no cuenta como cambio
+      costoAproximado: 8000,
+    });
+
+    expect(r).toMatchObject({ titulo: 'Pérdida en la cocina', costoAproximado: 8000 });
+    expect(prisma.pedido.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'ped1' },
+      data: { titulo: 'Pérdida en la cocina', costoAproximado: 8000 },
+    });
+    expect(prisma.pedido.update.mock.calls[0][0].data).not.toHaveProperty('barrio');
+    const reg = prisma.registroAuditoria.create.mock.calls[0][0].data;
+    expect(reg).toMatchObject({
+      accion: 'PEDIDO_EDITADO',
+      entidad: 'PEDIDO',
+      entidadId: 'ped1',
+      pedidoId: 'ped1',
+      actorRol: 'CLIENTE',
+      metadata: {
+        campos: ['titulo', 'costoAproximado'],
+        costoAproximado: { de: null, a: 8000 },
+      },
+    });
+    expect(JSON.stringify(reg.metadata)).not.toContain('cocina');
+  });
+
+  it('costoAproximado null lo borra', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.pedido.findUniqueOrThrow.mockResolvedValue({ ...ACTUAL, costoAproximado: 5000 });
+
+    await service.editar('ped1', 'cli1', { costoAproximado: null });
+
+    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({ costoAproximado: null });
+  });
+
+  it('con propuestas PENDIENTE: 409 PEDIDO_CON_PROPUESTAS sin escribir', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.propuesta.count.mockResolvedValue(2);
+
+    const e = await service
+      .editar('ped1', 'cli1', { titulo: 'Otro' })
+      .catch((x: ConflictException) => x);
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect((e as ConflictException).getResponse()).toMatchObject({
+      code: 'PEDIDO_CON_PROPUESTAS',
+      pendientes: 2,
+    });
+    expect(prisma.propuesta.count.mock.calls[0][0].where).toEqual({
+      pedidoId: 'ped1',
+      estado: 'PENDIENTE',
+    });
+    expect(prisma.pedido.update).not.toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+  });
+
+  it('el lock va antes del count de pendientes', async () => {
+    const { prisma, service } = crearEdicion();
+
+    await service.editar('ped1', 'cli1', { titulo: 'Otro' });
+
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.propuesta.count.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('si bajo el lock ya no está ABIERTO: 409 PEDIDO_NO_ABIERTO', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    const e = await service
+      .editar('ped1', 'cli1', { titulo: 'Otro' })
+      .catch((x: ConflictException) => x);
+
+    expect((e as ConflictException).getResponse()).toMatchObject({
+      code: 'PEDIDO_NO_ABIERTO',
+    });
+    expect(prisma.pedido.update).not.toHaveBeenCalled();
+  });
+
+  it('EN_PROGRESO: 409 PEDIDO_NO_ABIERTO sin abrir la transacción', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.pedido.findUnique.mockResolvedValue({ clienteId: 'cli1', estado: 'EN_PROGRESO' });
+
+    await expect(
+      service.editar('ped1', 'cli1', { titulo: 'Otro' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('otro cliente: 403; sin campos o sin cambios: 400', async () => {
+    const { service } = crearEdicion();
+
+    await expect(
+      service.editar('ped1', 'cli2', { titulo: 'Otro' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.editar('ped1', 'cli1', {})).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(
+      service.editar('ped1', 'cli1', { titulo: 'Pérdida' }),
+    ).rejects.toThrow('El pedido no tiene cambios');
   });
 });

@@ -5,6 +5,8 @@ import {
   Get,
   Param,
   Patch,
+  Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -16,6 +18,9 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminService } from './admin.service';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { UpdateActivoDto } from './dto/update-activo.dto';
+import { AdminPedidosService } from './admin-pedidos.service';
+import { BajaPedidoDto, ListarPedidosAdminDto } from './dto/pedidos-admin.dto';
+import { AvisoDto } from './dto/aviso.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -23,7 +28,10 @@ import { UpdateActivoDto } from './dto/update-activo.dto';
 @Roles(Rol.ADMIN)
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly adminPedidos: AdminPedidosService,
+  ) {}
 
   @Get('usuarios')
   @ApiOperation({ summary: 'Listar todos los usuarios' })
@@ -52,6 +60,41 @@ export class AdminController {
     @CurrentUser() user: { id: string },
   ) {
     return this.adminService.setActivo(user.id, id, dto.activo);
+  }
+
+  @Post('usuarios/:id/aviso')
+  @ApiOperation({
+    summary:
+      'Mandar un aviso (1 a 1000 caracteres) a un CLIENTE o ESPECIALISTA: le llega como notificación AVISO_ADMIN. 403 a un ADMIN, 409 USUARIO_INACTIVO a una cuenta desactivada',
+  })
+  enviarAviso(
+    @Param('id') id: string,
+    @Body() dto: AvisoDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminService.enviarAviso(user.id, id, dto.mensaje);
+  }
+
+  @Get('pedidos')
+  @ApiOperation({
+    summary:
+      'Listar pedidos (Tanda P): filtros estado (CSV), categoriaId, q, clienteActivo; cursor y limit. Devuelve { items, nextCursor }. Incluye pedidos de clientes desactivados',
+  })
+  listarPedidos(@Query() dto: ListarPedidosAdminDto) {
+    return this.adminPedidos.listar(dto);
+  }
+
+  @Patch('pedidos/:id/baja')
+  @ApiOperation({
+    summary:
+      'Dar de baja un pedido ABIERTO con motivo (10 a 500). Queda CANCELADO con canceladoPor ADMIN; las propuestas PENDIENTE pasan a CANCELADA. 409 PEDIDO_NO_ABIERTO',
+  })
+  darDeBaja(
+    @Param('id') id: string,
+    @Body() dto: BajaPedidoDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminPedidos.darDeBaja(user.id, id, dto.motivo);
   }
 
   // Compatibilidad con el front actual: DELETE ya no borra, desactiva, y

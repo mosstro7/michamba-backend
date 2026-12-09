@@ -235,6 +235,13 @@ describe('AuditoriaService: lecturas del admin', () => {
           array_contains: ['esp1'],
         },
       },
+      // Tanda P: su propuesta PENDIENTE se cerró al cancelar el pedido.
+      {
+        metadata: {
+          path: ['especialistasAfectados'],
+          array_contains: ['esp1'],
+        },
+      },
     ]);
   });
 

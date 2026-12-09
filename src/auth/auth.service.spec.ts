@@ -1,4 +1,8 @@
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Rol } from '@prisma/client';
@@ -89,16 +93,41 @@ describe('AuthService.login: auditoría best-effort', () => {
     ]);
   });
 
-  it('cuenta desactivada: LOGIN_FALLIDO con causa INACTIVO y el mismo 401', async () => {
+  it('cuenta desactivada con contraseña correcta: 403 CUENTA_DESACTIVADA y LOGIN_FALLIDO INACTIVO', async () => {
     const { prisma, service } = await crear({ ...USUARIO, activo: false });
 
-    await expect(
-      service.login({ email: USUARIO.email, password: PASSWORD }),
-    ).rejects.toThrow('Credenciales inválidas');
+    const e = await service
+      .login({ email: USUARIO.email, password: PASSWORD })
+      .catch((x: ForbiddenException) => x);
+
+    expect(e).toBeInstanceOf(ForbiddenException);
+    expect((e as ForbiddenException).getResponse()).toEqual({
+      statusCode: 403,
+      code: 'CUENTA_DESACTIVADA',
+      message:
+        'Tu cuenta está desactivada. Si creés que es un error, escribinos a admin@michamba.com.',
+    });
     expect(registros(prisma)).toEqual([
       expect.objectContaining({
         accion: 'LOGIN_FALLIDO',
         metadata: { causa: 'INACTIVO' },
+      }),
+    ]);
+  });
+
+  it('cuenta desactivada con contraseña mala: el 401 de siempre, causa PASSWORD', async () => {
+    const { prisma, service } = await crear({ ...USUARIO, activo: false });
+
+    const e = await service
+      .login({ email: USUARIO.email, password: 'Otra1234!' })
+      .catch((x: UnauthorizedException) => x);
+
+    expect(e).toBeInstanceOf(UnauthorizedException);
+    expect((e as UnauthorizedException).message).toBe('Credenciales inválidas');
+    expect(registros(prisma)).toEqual([
+      expect.objectContaining({
+        accion: 'LOGIN_FALLIDO',
+        metadata: { causa: 'PASSWORD' },
       }),
     ]);
   });

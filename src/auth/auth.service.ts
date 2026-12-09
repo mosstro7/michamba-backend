@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,6 +17,10 @@ import {
   registrarSinFallar,
   registroAuditoria,
 } from '../auditoria/auditoria';
+
+/** Decisión 11 de Juan (Tanda P): texto exacto; el mail es ficticio. */
+export const MENSAJE_CUENTA_DESACTIVADA =
+  'Tu cuenta está desactivada. Si creés que es un error, escribinos a admin@michamba.com.';
 
 @Injectable()
 export class AuthService {
@@ -63,18 +68,26 @@ export class AuthService {
     // el email tipeado sería guardar un dato personal de un no usuario).
     if (!user) throw new UnauthorizedException('Credenciales inválidas');
 
-    // Mismo mensaje en los tres casos, a propósito: no revela qué emails
-    // existen ni si la cuenta está desactivada.
+    // Tanda P: primero la contraseña, después activo. Con contraseña mala el
+    // 401 es el mismo con la cuenta activa o desactivada (no revela nada a
+    // quien no sabe la contraseña, y las dos pasan por bcrypt: mismo tiempo).
+    // Desde la Tanda P, causa INACTIVO implica que la contraseña era correcta
+    // (los registros anteriores con INACTIVO pueden tener cualquiera).
     const actor = { id: user.id, rol: user.rol };
-    if (!user.activo) {
-      await this.registrarLoginFallido(actor, 'INACTIVO');
-      throw new UnauthorizedException('Credenciales inválidas');
-    }
-
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
       await this.registrarLoginFallido(actor, 'PASSWORD');
       throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    // Solo quien sabe la contraseña se entera de que está desactivada.
+    if (!user.activo) {
+      await this.registrarLoginFallido(actor, 'INACTIVO');
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'CUENTA_DESACTIVADA',
+        message: MENSAJE_CUENTA_DESACTIVADA,
+      });
     }
 
     // Best-effort (decisión 2): si el registro falla, el login sigue.

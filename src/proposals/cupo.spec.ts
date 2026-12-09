@@ -4,10 +4,31 @@ import { calcularCupo, formatearFechaAR, LIMITE_PROPUESTAS_GRATUITO } from './cu
 const DIA = 24 * 60 * 60 * 1000;
 const AHORA = new Date('2026-11-28T12:00:00.000Z');
 
-/** Prisma falso: filtra `fechas` con el where que arma calcularCupo. */
-function prismaFalso(plan: Plan | null, fechas: Date[]) {
-  const enVentana = (where: { createdAt: { gt: Date } }) =>
-    fechas.filter((f) => f > where.createdAt.gt).sort((a, b) => a.getTime() - b.getTime());
+type Fila = { createdAt: Date; estado?: string; desenlace?: string | null };
+type WhereCupo = {
+  createdAt: { gt: Date };
+  NOT?: { estado: string; desenlace: null };
+};
+
+/**
+ * Prisma falso: filtra las propuestas con el where que arma calcularCupo
+ * (ventana y, desde la Tanda P, el NOT de las CANCELADA sin desenlace). Una
+ * fecha suelta es una propuesta PENDIENTE.
+ */
+function prismaFalso(plan: Plan | null, propuestas: (Date | Fila)[]) {
+  const filas: Fila[] = propuestas.map((p) =>
+    p instanceof Date ? { createdAt: p, estado: 'PENDIENTE', desenlace: null } : p,
+  );
+  const enVentana = (where: WhereCupo) =>
+    filas
+      .filter((f) => f.createdAt > where.createdAt.gt)
+      .filter(
+        (f) =>
+          !where.NOT ||
+          !(f.estado === where.NOT.estado && (f.desenlace ?? null) === where.NOT.desenlace),
+      )
+      .map((f) => f.createdAt)
+      .sort((a, b) => a.getTime() - b.getTime());
   return {
     perfilEspecialista: {
       findUnique: jest.fn().mockResolvedValue(plan === null ? null : { plan }),
@@ -54,6 +75,35 @@ describe('calcularCupo', () => {
     expect(cupo.usadas).toBe(6);
     // 6 usadas: tienen que vencer 2, la segunda más vieja es la de hace 5 días.
     expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(5).getTime() + 30 * DIA));
+  });
+
+  it('Tanda P: las CANCELADA sin desenlace no cuentan; las CANCELADA con desenlace sí', async () => {
+    const propuestas: Fila[] = [
+      { createdAt: haceDias(9), estado: 'CANCELADA', desenlace: null }, // pedido cancelado ABIERTO
+      { createdAt: haceDias(8), estado: 'CANCELADA', desenlace: null }, // dado de baja
+      { createdAt: haceDias(7), estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' },
+      { createdAt: haceDias(6), estado: 'RETIRADA', desenlace: null }, // retirar no devuelve
+      { createdAt: haceDias(5), estado: 'RECHAZADA', desenlace: null }, // rechazo tampoco
+      { createdAt: haceDias(4), estado: 'PENDIENTE', desenlace: null },
+    ];
+    const prisma = prismaFalso(Plan.GRATUITO, propuestas);
+    const cupo = await calcularCupo(prisma as never, 'esp', AHORA);
+    expect(cupo).toEqual({ plan: Plan.GRATUITO, usadas: 4, limite: 5, proximaLiberacion: null });
+    expect(prisma.propuesta.count.mock.calls[0][0].where.NOT).toEqual({
+      estado: 'CANCELADA',
+      desenlace: null,
+    });
+  });
+
+  it('Tanda P: proximaLiberacion también salta las CANCELADA sin desenlace', async () => {
+    const propuestas: Fila[] = [
+      { createdAt: haceDias(20), estado: 'CANCELADA', desenlace: null },
+      ...[15, 12, 10, 5, 2].map((n) => ({ createdAt: haceDias(n), estado: 'PENDIENTE' })),
+    ];
+    const cupo = await calcularCupo(prismaFalso(Plan.GRATUITO, propuestas) as never, 'esp', AHORA);
+    expect(cupo.usadas).toBe(5);
+    // La más vieja que cuenta es la de hace 15 días, no la cancelada de hace 20.
+    expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(15).getTime() + 30 * DIA));
   });
 
   it('PREMIUM no tiene límite ni próxima liberación', async () => {

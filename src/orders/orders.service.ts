@@ -35,6 +35,24 @@ import {
   SIN_CALIFICACIONES,
 } from '../calificaciones/reputacion';
 import { registroAuditoria } from '../auditoria/auditoria';
+import { cancelarPedidoAbierto } from './cierre-pedido';
+import { bloquearPedidoAbierto } from './bloqueo-pedido';
+import { UpdateOrderDto } from './dto/update-order.dto';
+
+// Tanda P (decisión 5a). El rubro va por solicitud de cambio (H2).
+const CAMPOS_EDITABLES = [
+  'titulo',
+  'descripcion',
+  'barrio',
+  'costoAproximado',
+] as const;
+
+const pedidoNoEditable = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'PEDIDO_NO_ABIERTO',
+    message: 'Solo se puede editar un pedido abierto.',
+  });
 
 @Injectable()
 export class OrdersService {
@@ -245,8 +263,11 @@ export class OrdersService {
         ? reputacionDeClientes(this.prisma, [pedido.clienteId])
         : null,
     ]);
+    // Decisión 7a (Tanda P): el motivo de la cancelación o de la baja no le
+    // llega al especialista; ve el estado y canceladoPor.
+    const { motivoCancelacion, ...sinMotivo } = pedido;
     const respuesta = {
-      ...pedido,
+      ...(esEspecialista ? sinMotivo : { ...sinMotivo, motivoCancelacion }),
       ...(repClientes && {
         cliente: {
           ...pedido.cliente,
@@ -385,20 +406,38 @@ export class OrdersService {
     return calificacion;
   }
 
-  async cancel(id: string, userId: string, rol: Rol, motivo: string) {
+  /**
+   * CLIENTE dueño: cancela un pedido ABIERTO (Tanda P, motivo opcional) o EN_PROGRESO
+   * (motivo obligatorio). ESPECIALISTA asignado: se retira de un EN_PROGRESO
+   * y el pedido vuelve a ABIERTO.
+   */
+  async cancel(id: string, userId: string, rol: Rol, motivoBruto?: string) {
+    const motivo = motivoBruto?.trim() || null;
     const pedido = await this.prisma.pedido.findUnique({
       where: { id },
       select: { id: true, titulo: true, clienteId: true, estado: true },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (rol === Rol.CLIENTE && pedido.clienteId !== userId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
+    if (rol === Rol.CLIENTE && pedido.estado === EstadoPedido.ABIERTO) {
+      return this.cancelarAbierto(pedido, userId, motivo);
+    }
     if (pedido.estado !== EstadoPedido.EN_PROGRESO) {
-      throw new BadRequestException('Solo se puede cancelar un pedido en progreso');
+      throw new BadRequestException(
+        rol === Rol.CLIENTE
+          ? 'Solo se puede cancelar un pedido abierto o en progreso'
+          : 'Solo se puede cancelar un pedido en progreso',
+      );
+    }
+    if (!motivo) {
+      throw new BadRequestException(
+        'Contá el motivo para cancelar un trabajo en progreso',
+      );
     }
 
     if (rol === Rol.CLIENTE) {
-      if (pedido.clienteId !== userId) {
-        throw new ForbiddenException('No sos el dueño de este pedido');
-      }
 
       // La propuesta aceptada pasa a CANCELADA con su desenlace, en la misma
       // transacción que el pedido (antes quedaba ACEPTADA con el pedido
@@ -407,7 +446,12 @@ export class OrdersService {
       const propuestaAceptada = await this.prisma.$transaction(async (tx) => {
         const pedidoOk = await tx.pedido.updateMany({
           where: { id, clienteId: userId, estado: EstadoPedido.EN_PROGRESO },
-          data: { estado: EstadoPedido.CANCELADO },
+          data: {
+            estado: EstadoPedido.CANCELADO,
+            canceladoPor: Rol.CLIENTE,
+            motivoCancelacion: motivo,
+            canceladoEn: new Date(),
+          },
         });
         if (pedidoOk.count === 0) {
           throw new ConflictException('El pedido ya no está en progreso');
@@ -514,5 +558,138 @@ export class OrdersService {
     );
 
     return { estado: EstadoPedido.ABIERTO };
+  }
+
+  /**
+   * Tanda P: el CLIENTE dueño edita título, descripción, barrio y costo de su
+   * pedido ABIERTO, solo si no tiene propuestas PENDIENTE (decisión 4a).
+   *
+   * El lock del pedido serializa contra una propuesta que llega en el medio:
+   * si ProposalsService.create commiteó antes, el count bajo el lock la ve y
+   * esto da 409; si llega después, espera el lock y ve el pedido ya editado.
+   */
+  async editar(id: string, clienteId: string, dto: UpdateOrderDto) {
+    const enviados = CAMPOS_EDITABLES.filter((c) => dto[c] !== undefined);
+    if (enviados.length === 0) {
+      throw new BadRequestException(
+        `Mandá al menos un campo para editar: ${CAMPOS_EDITABLES.join(', ')}`,
+      );
+    }
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id },
+      select: { clienteId: true, estado: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
+    if (pedido.estado !== EstadoPedido.ABIERTO) throw pedidoNoEditable();
+
+    return this.prisma.$transaction(async (tx) => {
+      if (!(await bloquearPedidoAbierto(tx, id))) throw pedidoNoEditable();
+
+      const pendientes = await tx.propuesta.count({
+        where: { pedidoId: id, estado: EstadoPropuesta.PENDIENTE },
+      });
+      if (pendientes > 0) {
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'PEDIDO_CON_PROPUESTAS',
+          message:
+            'Este pedido ya tiene propuestas pendientes y no se puede editar. Podés cancelarlo y publicar uno nuevo.',
+          pendientes,
+        });
+      }
+
+      // Valores actuales leídos bajo el lock.
+      const actual = await tx.pedido.findUniqueOrThrow({
+        where: { id },
+        select: {
+          titulo: true,
+          descripcion: true,
+          barrio: true,
+          costoAproximado: true,
+        },
+      });
+      const cambios = enviados.filter((c) => dto[c] !== actual[c]);
+      if (cambios.length === 0) {
+        throw new BadRequestException('El pedido no tiene cambios');
+      }
+
+      const editado = await tx.pedido.update({
+        where: { id },
+        data: Object.fromEntries(cambios.map((c) => [c, dto[c]])),
+        include: { categoria: { select: { id: true, nombre: true } } },
+      });
+      // Solo los nombres de campo (sin los textos) y el costo, que es un número.
+      await registroAuditoria(tx, {
+        actor: { id: clienteId, rol: Rol.CLIENTE },
+        accion: 'PEDIDO_EDITADO',
+        entidad: 'PEDIDO',
+        entidadId: id,
+        pedidoId: id,
+        metadata: {
+          campos: cambios,
+          ...(cambios.includes('costoAproximado') && {
+            costoAproximado: {
+              de: actual.costoAproximado,
+              a: editado.costoAproximado,
+            },
+          }),
+        },
+      });
+      return editado;
+    });
+  }
+
+  /**
+   * Tanda P: el cliente cancela su pedido ABIERTO. Las PENDIENTE pasan a
+   * CANCELADA sin desenlace (no cuentan cupo ni llevan reseña) y se avisa a
+   * esos especialistas, con el motivo si hay.
+   */
+  private async cancelarAbierto(
+    pedido: { id: string; titulo: string },
+    clienteId: string,
+    motivo: string | null,
+  ) {
+    const cierre = await this.prisma.$transaction(async (tx) => {
+      const r = await cancelarPedidoAbierto(tx, pedido.id, {
+        por: Rol.CLIENTE,
+        motivo,
+        clienteId,
+      });
+      if (!r) throw new ConflictException('El pedido ya no está abierto');
+      // Sin el texto del motivo (decisión 5a): queda en motivoCancelacion.
+      await registroAuditoria(tx, {
+        actor: { id: clienteId, rol: Rol.CLIENTE },
+        accion: 'PEDIDO_CANCELADO',
+        entidad: 'PEDIDO',
+        entidadId: pedido.id,
+        pedidoId: pedido.id,
+        metadata: {
+          de: EstadoPedido.ABIERTO,
+          a: EstadoPedido.CANCELADO,
+          propuestasCanceladas: r.propuestas.map((p) => p.id),
+          especialistasAfectados: r.especialistas,
+          solicitudRubroCancelada: r.solicitudRubroCancelada,
+          conMotivo: motivo !== null,
+        },
+      });
+      return r;
+    });
+
+    await this.notifications.notify(
+      cierre.especialistas,
+      {
+        tipo: 'PEDIDO_CANCELADO',
+        contenido:
+          `El cliente canceló el pedido "${pedido.titulo}". Tu propuesta quedó cerrada y no te consume cupo.` +
+          (motivo ? ` Motivo: "${motivo}".` : ''),
+        pedidoId: pedido.id,
+      },
+      clienteId,
+    );
+
+    return { estado: EstadoPedido.CANCELADO };
   }
 }

@@ -24,6 +24,7 @@ import {
 } from '../users/usuario-publico';
 import { cancelarSolicitudRubroPendiente } from '../solicitudes/solicitudes-vista';
 import { registroAuditoria } from '../auditoria/auditoria';
+import { bloquearPedidoAbierto } from '../orders/bloqueo-pedido';
 import {
   reputacionDeEspecialistas,
   SIN_CALIFICACIONES,
@@ -74,6 +75,9 @@ const especialistaInactivo = () =>
     message:
       'La cuenta de este especialista está desactivada: no se puede aceptar su propuesta.',
   });
+
+const pedidoNoAbierto = () =>
+  new ConflictException('El pedido ya no está abierto');
 
 const clienteInactivo = () =>
   new ConflictException({
@@ -150,7 +154,22 @@ export class ProposalsService {
       });
     }
 
+    // R1 (Tanda P): el estado del pedido se vuelve a mirar con su fila
+    // bloqueada. Si en el medio lo aceptaron, cancelaron, dieron de baja o lo
+    // están editando, esta transacción espera y después ve el estado real.
+    // El duplicado se repite bajo el lock (doble click del mismo especialista).
     const creada = await this.prisma.$transaction(async (tx) => {
+      if (!(await bloquearPedidoAbierto(tx, dto.orderId))) {
+        throw pedidoNoAbierto();
+      }
+      const repetida = await tx.propuesta.findFirst({
+        where: { pedidoId: dto.orderId, especialistaId, desenlace: null },
+        select: { id: true },
+      });
+      if (repetida) {
+        throw new ConflictException('Ya enviaste una propuesta para este pedido');
+      }
+
       const propuesta = await tx.propuesta.create({
         data: {
           pedidoId: dto.orderId,
@@ -319,6 +338,8 @@ export class ProposalsService {
             barrio: true,
             descripcion: true,
             estado: true,
+            // Tanda P: CLIENTE o ADMIN (dado de baja). Sin el motivo (7a).
+            canceladoPor: true,
             categoria: { select: { id: true, nombre: true } },
             cliente: { select: USUARIO_PUBLICO_SELECT },
           },
@@ -370,16 +391,34 @@ export class ProposalsService {
     if (dto.mensaje !== undefined) updateData.descripcion = dto.mensaje;
     if (reactivada) updateData.estado = EstadoPropuesta.PENDIENTE;
 
-    await this.prisma.$transaction([
-      this.prisma.propuesta.update({
-        where: { id: propuestaId },
+    // R2 (Tanda P): antes era un lote sin condiciones y el estado del pedido
+    // se miraba solo arriba. Ahora: lock del pedido ABIERTO y UPDATE
+    // condicionado a lo que se leyó (versión, estado editable, sin desenlace).
+    // Si otra edición, un rechazo o una cancelación ganó, no se pisa nada.
+    await this.prisma.$transaction(async (tx) => {
+      if (!(await bloquearPedidoAbierto(tx, propuesta.pedidoId))) {
+        throw pedidoNoAbierto();
+      }
+      const { count } = await tx.propuesta.updateMany({
+        where: {
+          id: propuestaId,
+          especialistaId: userId,
+          version: propuesta.version,
+          estado: propuesta.estado,
+          desenlace: null,
+        },
         data: updateData,
-      }),
-      this.prisma.propuestaVersion.create({
+      });
+      if (count === 0) {
+        throw new ConflictException(
+          'La propuesta cambió mientras la editabas. Volvé a cargarla e intentá de nuevo.',
+        );
+      }
+      await tx.propuestaVersion.create({
         data: { propuestaId, version: newVersion, precio: versionPrecio, mensaje: versionMensaje },
-      }),
+      });
       // Sin el texto del mensaje (decisión 5a): queda en PropuestaVersion.
-      registroAuditoria(this.prisma, {
+      await registroAuditoria(tx, {
         actor: { id: userId, rol: Rol.ESPECIALISTA },
         accion: 'PROPUESTA_EDITADA',
         entidad: 'PROPUESTA',
@@ -391,8 +430,8 @@ export class ProposalsService {
           cambioMensaje: versionMensaje !== propuesta.descripcion,
           reactivada,
         },
-      }),
-    ]);
+      });
+    });
 
     await this.notifications.notify(
       propuesta.pedido.clienteId,
@@ -424,6 +463,16 @@ export class ProposalsService {
   async reactivar(propuestaId: string, especialistaId: string) {
     // El registro se escribe solo si el UPDATE condicional tocó la fila.
     const count = await this.prisma.$transaction(async (tx) => {
+      // R1 (Tanda P): lock del pedido antes de reactivar, para no cruzarse con
+      // una edición del pedido o una cancelación. Si no está ABIERTO, no se
+      // escribe y abajo se elige el error.
+      const actual = await tx.propuesta.findUnique({
+        where: { id: propuestaId },
+        select: { pedidoId: true },
+      });
+      if (!actual || !(await bloquearPedidoAbierto(tx, actual.pedidoId))) {
+        return 0;
+      }
       const r = await tx.propuesta.updateManyAndReturn({
         where: {
           id: propuestaId,

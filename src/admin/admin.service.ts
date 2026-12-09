@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,8 @@ import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { registroAuditoria } from '../auditoria/auditoria';
 import { RealtimeService } from '../realtime/realtime.service';
+import { NOTIFICATION_NEW_EVENT } from '../notifications/notifications.service';
+import { TipoNotificacion } from '../notifications/notification-types';
 
 @Injectable()
 export class AdminService {
@@ -21,6 +24,7 @@ export class AdminService {
       select: {
         id: true,
         nombre: true,
+        apellido: true, // Tanda P (aditivo)
         email: true,
         rol: true,
         activo: true,
@@ -87,6 +91,56 @@ export class AdminService {
     // cuando ya estaba desactivado (cambio: false): cortar de nuevo no daña.
     if (!activo) this.realtime.disconnectUser(id);
     return resultado;
+  }
+
+  /**
+   * Tanda P: aviso del admin a un usuario, que le llega como notificación
+   * AVISO_ADMIN (una sola vía; lo extenso va por mail). La notificación y el
+   * registro AVISO_ENVIADO (sin el texto) van en la misma transacción; el
+   * emit en tiempo real, después del commit. No usa notify() porque notify()
+   * no lanza y escribe fuera de la transacción.
+   */
+  async enviarAviso(adminId: string, id: string, mensaje: string) {
+    const user = await this.prisma.usuario.findUnique({
+      where: { id },
+      select: { rol: true, activo: true },
+    });
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+    if (id === adminId || user.rol === Rol.ADMIN) {
+      throw new ForbiddenException(
+        'Los avisos son para clientes y especialistas',
+      );
+    }
+    // Decisión 9a: no puede loguearse para leerlo; para eso está el mail.
+    if (!user.activo) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'USUARIO_INACTIVO',
+        message:
+          'La cuenta está desactivada y no puede ver avisos. Escribile por mail.',
+      });
+    }
+
+    const notificacion = await this.prisma.$transaction(async (tx) => {
+      const creada = await tx.notificacion.create({
+        data: {
+          usuarioId: id,
+          tipo: 'AVISO_ADMIN' satisfies TipoNotificacion,
+          contenido: mensaje,
+        },
+      });
+      await registroAuditoria(tx, {
+        actor: { id: adminId, rol: Rol.ADMIN },
+        accion: 'AVISO_ENVIADO',
+        entidad: 'USUARIO',
+        entidadId: id,
+        metadata: { destinatarioRol: user.rol, largo: mensaje.length },
+      });
+      return creada;
+    });
+
+    this.realtime.emitToUser(id, NOTIFICATION_NEW_EVENT, notificacion);
+    return notificacion;
   }
 
   async updatePlan(adminId: string, id: string, plan: Plan) {
