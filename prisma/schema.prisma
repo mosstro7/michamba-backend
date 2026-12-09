@@ -25,7 +25,10 @@ enum EstadoPropuesta {
   ACEPTADA
   RECHAZADA
   RETIRADA
-  CANCELADA // el cliente canceló el pedido con la propuesta ya aceptada
+  // Con desenlace: el cliente canceló el pedido con la propuesta ya aceptada.
+  // Sin desenlace (null): la propuesta estaba PENDIENTE y el pedido ABIERTO se
+  // canceló (cliente) o se dio de baja (admin). No lleva reseña ni cuenta cupo.
+  CANCELADA
 }
 
 // Quién escribió la calificación (cada propuesta tiene un solo cliente y un solo especialista).
@@ -163,6 +166,13 @@ model Pedido {
   estado           EstadoPedido @default(ABIERTO)
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
+  // Tanda P: quién canceló (CLIENTE o ADMIN, que lo da de baja), por qué y
+  // cuándo. null si no está CANCELADO. Los CANCELADO previos a la Tanda P
+  // tienen canceladoPor = CLIENTE y motivo y fecha en null (no se guardaban).
+  // motivoCancelacion no se muestra a los especialistas.
+  canceladoPor      Rol?
+  motivoCancelacion String?
+  canceladoEn       DateTime?
 
   cliente    Usuario   @relation("PedidosCliente", fields: [clienteId], references: [id])
   categoria  Categoria @relation(fields: [categoriaId], references: [id])
