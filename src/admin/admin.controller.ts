@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -19,6 +20,7 @@ import { UpdatePlanDto } from './dto/update-plan.dto';
 import { UpdateActivoDto } from './dto/update-activo.dto';
 import { AdminPedidosService } from './admin-pedidos.service';
 import { BajaPedidoDto, ListarPedidosAdminDto } from './dto/pedidos-admin.dto';
+import { AvisoDto } from './dto/aviso.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -58,6 +60,19 @@ export class AdminController {
     @CurrentUser() user: { id: string },
   ) {
     return this.adminService.setActivo(user.id, id, dto.activo);
+  }
+
+  @Post('usuarios/:id/aviso')
+  @ApiOperation({
+    summary:
+      'Mandar un aviso (1 a 1000 caracteres) a un CLIENTE o ESPECIALISTA: le llega como notificación AVISO_ADMIN. 403 a un ADMIN, 409 USUARIO_INACTIVO a una cuenta desactivada',
+  })
+  enviarAviso(
+    @Param('id') id: string,
+    @Body() dto: AvisoDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminService.enviarAviso(user.id, id, dto.mensaje);
   }
 
   @Get('pedidos')

@@ -40,6 +40,7 @@ export const ACCIONES_AUDITORIA = [
   'PLAN_CAMBIADO',
   'USUARIO_DESACTIVADO',
   'USUARIO_REACTIVADO',
+  'AVISO_ENVIADO',
 ] as const;
 
 export type AccionAuditoria = (typeof ACCIONES_AUDITORIA)[number];

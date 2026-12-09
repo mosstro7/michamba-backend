@@ -1,10 +1,16 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Plan, Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from './admin.service';
 
-const crear = (usuario: { rol: Rol; email: string } | null) => {
+const crear = (
+  usuario: { rol: Rol; email?: string; activo?: boolean } | null,
+) => {
   const prisma = {
     usuario: {
       findUnique: jest.fn().mockResolvedValue(usuario),
@@ -18,12 +24,15 @@ const crear = (usuario: { rol: Rol; email: string } | null) => {
       ),
     },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
+    notificacion: {
+      create: jest.fn(({ data }) => Promise.resolve({ id: 'not1', leido: false, ...data })),
+    },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation(
     (cb: (tx: typeof prisma) => Promise<unknown>) => cb(prisma),
   );
-  const realtime = { disconnectUser: jest.fn() };
+  const realtime = { disconnectUser: jest.fn(), emitToUser: jest.fn() };
   const service = new AdminService(
     prisma as unknown as PrismaService,
     realtime as unknown as RealtimeService,
@@ -169,5 +178,71 @@ describe('AdminService.updatePlan', () => {
 
     expect(prisma.perfilEspecialista.upsert).toHaveBeenCalled();
     expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdminService.enviarAviso (Tanda P)', () => {
+  const ACTIVO = { rol: Rol.CLIENTE, activo: true };
+  const TEXTO = 'Tu pedido tenía un teléfono en la descripción; sacalo, por favor.';
+
+  it('crea la notificación AVISO_ADMIN y AVISO_ENVIADO en la misma transacción; emite después', async () => {
+    const { prisma, service, realtime } = crear(ACTIVO);
+
+    const r = await service.enviarAviso('adm1', 'u1', TEXTO);
+
+    expect(prisma.notificacion.create).toHaveBeenCalledWith({
+      data: { usuarioId: 'u1', tipo: 'AVISO_ADMIN', contenido: TEXTO },
+    });
+    expect(datosRegistro(prisma)).toEqual([
+      expect.objectContaining({
+        actorId: 'adm1',
+        actorRol: 'ADMIN',
+        accion: 'AVISO_ENVIADO',
+        entidad: 'USUARIO',
+        entidadId: 'u1',
+        metadata: { destinatarioRol: 'CLIENTE', largo: TEXTO.length },
+      }),
+    ]);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(realtime.emitToUser).toHaveBeenCalledWith('u1', 'notification:new', r);
+    expect(realtime.emitToUser.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.registroAuditoria.create.mock.invocationCallOrder[0],
+    );
+    expect(r).toMatchObject({ id: 'not1', tipo: 'AVISO_ADMIN', contenido: TEXTO });
+  });
+
+  it('a un desactivado: 409 USUARIO_INACTIVO sin escribir ni emitir', async () => {
+    const { prisma, service, realtime } = crear({ ...ACTIVO, activo: false });
+
+    const e = await service
+      .enviarAviso('adm1', 'u1', TEXTO)
+      .catch((x: ConflictException) => x);
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect((e as ConflictException).getResponse()).toMatchObject({
+      code: 'USUARIO_INACTIVO',
+    });
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+    expect(realtime.emitToUser).not.toHaveBeenCalled();
+  });
+
+  it('a un ADMIN o a sí mismo: 403; inexistente: 404', async () => {
+    await expect(
+      crear({ rol: Rol.ADMIN, activo: true }).service.enviarAviso('adm1', 'adm2', TEXTO),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      crear(ACTIVO).service.enviarAviso('adm1', 'adm1', TEXTO),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      crear(null).service.enviarAviso('adm1', 'u9', TEXTO),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('si el registro falla, no queda notificación ni se emite', async () => {
+    const { prisma, service, realtime } = crear(ACTIVO);
+    prisma.registroAuditoria.create.mockRejectedValue(new Error('db'));
+
+    await expect(service.enviarAviso('adm1', 'u1', TEXTO)).rejects.toThrow('db');
+    expect(realtime.emitToUser).not.toHaveBeenCalled();
   });
 });

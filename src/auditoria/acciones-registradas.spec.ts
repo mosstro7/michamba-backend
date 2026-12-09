@@ -278,6 +278,17 @@ const escenarios: [string, () => Promise<unknown>][] = [
       }),
   ],
   [
+    'admin manda un aviso',
+    () =>
+      new AdminService(
+        prismaFalso({
+          'usuario.findUnique': { rol: Rol.CLIENTE, activo: true },
+          'notificacion.create': { id: 'not1' },
+        }),
+        { ...realtimeFalso, emitToUser: jest.fn() } as unknown as RealtimeService,
+      ).enviarAviso('adm1', 'cli1', 'Aviso privado del admin'),
+  ],
+  [
     'admin da de baja un pedido',
     () =>
       new AdminPedidosService(
@@ -725,6 +736,7 @@ describe('Auditoría: todas las acciones', () => {
       'Otro texto',
       'Mesa nueva de roble',
       'Baja por moderación',
+      'Aviso privado del admin',
       'secreto/x',
       'dni-ana.pdf',
       'https://firmada',
