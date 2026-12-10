@@ -11,6 +11,7 @@ import { registroAuditoria } from '../auditoria/auditoria';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NOTIFICATION_NEW_EVENT } from '../notifications/notifications.service';
 import { TipoNotificacion } from '../notifications/notification-types';
+import { aplicarPlan, cancelarSolicitudPlanPendiente } from './plan';
 
 @Injectable()
 export class AdminService {
@@ -153,31 +154,26 @@ export class AdminService {
       throw new BadRequestException('Solo los especialistas tienen plan');
 
     return this.prisma.$transaction(async (tx) => {
-      // El plan anterior se lee dentro de la transacción. Sin fila de perfil =
-      // GRATUITO, mismo criterio que calcularCupo.
+      // El plan anterior se lee dentro de la transacción (en aplicarPlan).
       const anterior = await tx.perfilEspecialista.findUnique({
         where: { usuarioId: id },
         select: { plan: true },
       });
-      const de = anterior?.plan ?? Plan.GRATUITO;
-
-      const perfil = await tx.perfilEspecialista.upsert({
-        where: { usuarioId: id },
-        create: { usuarioId: id, plan },
-        update: { plan },
-        select: { usuarioId: true, plan: true },
+      // Tanda Q: si el plan cambia de verdad, la solicitud CAMBIO_PLAN
+      // pendiente pierde sentido y se cancela sola en la misma transacción.
+      // Va como efecto en la metadata de PLAN_CAMBIADO (un registro por acción).
+      const cambia = (anterior?.plan ?? Plan.GRATUITO) !== plan;
+      const canceladas = cambia
+        ? await cancelarSolicitudPlanPendiente(tx, id)
+        : [];
+      const r = await aplicarPlan(tx, adminId, id, plan, {
+        solicitudPlanCancelada: canceladas[0]?.id ?? null,
       });
-      // Pasar al mismo plan no es un cambio: no se registra (decisión 4a).
-      if (de !== plan) {
-        await registroAuditoria(tx, {
-          actor: { id: adminId, rol: Rol.ADMIN },
-          accion: 'PLAN_CAMBIADO',
-          entidad: 'USUARIO',
-          entidadId: id,
-          metadata: { de, a: plan },
-        });
-      }
-      return { id: perfil.usuarioId, plan: perfil.plan };
+      return {
+        id: r.id,
+        plan: r.plan,
+        solicitudPlanCancelada: canceladas[0]?.id ?? null,
+      };
     });
   }
 }

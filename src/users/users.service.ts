@@ -132,13 +132,22 @@ export class UsersService {
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const [{ plan, usadas, limite, proximaLiberacion }, pendiente] =
+    const [{ plan, usadas, limite, proximaLiberacion }, pendiente, planPend] =
       await Promise.all([
         calcularCupo(this.prisma, userId),
         this.prisma.solicitudCambio.findFirst({
           where: {
             solicitanteId: userId,
             tipo: TipoSolicitud.CAMBIO_OFICIOS,
+            estado: EstadoSolicitud.PENDIENTE,
+          },
+          select: SOLICITUD_SELECT,
+        }),
+        // Tanda Q: la solicitud de pasar a Premium pendiente, o null.
+        this.prisma.solicitudCambio.findFirst({
+          where: {
+            solicitanteId: userId,
+            tipo: TipoSolicitud.CAMBIO_PLAN,
             estado: EstadoSolicitud.PENDIENTE,
           },
           select: SOLICITUD_SELECT,
@@ -153,6 +162,9 @@ export class UsersService {
       plan,
       cupo: { usadas, limite, proximaLiberacion },
       solicitudOficios,
+      solicitudPlan: planPend
+        ? (await conNombresDeCategorias(this.prisma, [planPend]))[0]
+        : null,
     };
   }
 

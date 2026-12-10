@@ -7,6 +7,7 @@ import {
 import {
   EstadoPedido,
   EstadoSolicitud,
+  Plan,
   Prisma,
   Rol,
   TipoSolicitud,
@@ -22,6 +23,7 @@ const CATS = [
 ];
 const RUBRO = TipoSolicitud.CAMBIO_RUBRO_PEDIDO;
 const OFICIOS = TipoSolicitud.CAMBIO_OFICIOS;
+const PLAN = TipoSolicitud.CAMBIO_PLAN;
 
 const crear = () => {
   const prisma = {
@@ -32,9 +34,15 @@ const crear = () => {
       findUnique: jest.fn(),
       findUniqueOrThrow: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-      updateManyAndReturn: jest.fn().mockResolvedValue([
-        { tipo: 'CAMBIO_RUBRO_PEDIDO', pedidoId: 'ped1', solicitanteId: 'cli1' },
-      ]),
+      updateManyAndReturn: jest
+        .fn()
+        .mockResolvedValue([
+          {
+            tipo: 'CAMBIO_RUBRO_PEDIDO',
+            pedidoId: 'ped1',
+            solicitanteId: 'cli1',
+          },
+        ]),
     },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     pedido: {
@@ -60,6 +68,7 @@ const crear = () => {
       createMany: jest.fn(),
     },
     perfilEspecialista: {
+      findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'perf1' }),
     },
     usuario: {
@@ -438,7 +447,9 @@ describe('SolicitudesService.aprobar / rechazar', () => {
 
     await service.rechazar('adm1', 'sol1', ' falta matrícula ');
 
-    expect(prisma.solicitudCambio.updateManyAndReturn.mock.calls[0][0]).toMatchObject({
+    expect(
+      prisma.solicitudCambio.updateManyAndReturn.mock.calls[0][0],
+    ).toMatchObject({
       where: { id: 'sol1', estado: EstadoSolicitud.PENDIENTE },
       data: {
         estado: EstadoSolicitud.RECHAZADA,
@@ -453,5 +464,191 @@ describe('SolicitudesService.aprobar / rechazar', () => {
       },
       'adm1',
     );
+  });
+});
+
+describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
+  const registros = (prisma: ReturnType<typeof crear>['prisma']) =>
+    prisma.registroAuditoria.create.mock.calls.map(
+      ([args]: [{ data: Record<string, unknown> }]) => args.data,
+    );
+
+  it('crear: GRATUITO (sin fila de perfil) pide PREMIUM; listas vacías y aviso a los ADMIN', async () => {
+    const { prisma, notifications, service } = crear();
+
+    const r = await service.crear('esp1', Rol.ESPECIALISTA, {
+      tipo: PLAN,
+      plan: Plan.PREMIUM,
+    });
+
+    expect(prisma.solicitudCambio.create.mock.calls[0][0].data).toEqual({
+      tipo: PLAN,
+      solicitanteId: 'esp1',
+      pedidoId: null,
+      categoriasActuales: [],
+      categoriasPropuestas: [],
+      planPropuesto: Plan.PREMIUM,
+      motivo: null,
+    });
+    expect(r.planPropuesto).toBe(Plan.PREMIUM);
+    expect(registros(prisma)[0]).toMatchObject({
+      accion: 'SOLICITUD_CREADA',
+      metadata: {
+        tipo: PLAN,
+        plan: { de: Plan.GRATUITO, a: Plan.PREMIUM },
+      },
+    });
+    expect(notifications.notify).toHaveBeenCalledWith(
+      ['adm1', 'adm2'],
+      {
+        tipo: 'SOLICITUD_NUEVA',
+        contenido: 'Ana Paz pidió pasar al plan Premium.',
+      },
+      'esp1',
+    );
+  });
+
+  it('crear: ya es PREMIUM → 409 PLAN_YA_ACTIVO sin crear', async () => {
+    const { prisma, service } = crear();
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: Plan.PREMIUM,
+    });
+
+    const e = await capturar(
+      service.crear('esp1', Rol.ESPECIALISTA, {
+        tipo: PLAN,
+        plan: Plan.PREMIUM,
+      }),
+    );
+
+    expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({ code: 'PLAN_YA_ACTIVO' });
+    expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
+  });
+
+  it('crear: un CLIENTE no puede (403)', async () => {
+    const { service } = crear();
+    await expect(
+      service.crear('cli1', Rol.CLIENTE, { tipo: PLAN, plan: Plan.PREMIUM }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('crear: con una pendiente → 409 SOLICITUD_PENDIENTE (también por la carrera P2002)', async () => {
+    const { prisma, service } = crear();
+    prisma.solicitudCambio.findFirst.mockResolvedValueOnce({ id: 'sol0' });
+    const e1 = await capturar(
+      service.crear('esp1', Rol.ESPECIALISTA, {
+        tipo: PLAN,
+        plan: Plan.PREMIUM,
+      }),
+    );
+    expect(e1.getResponse()).toMatchObject({
+      code: 'SOLICITUD_PENDIENTE',
+      message:
+        'Ya tenés una solicitud para pasar al plan Premium pendiente. Cancelala para pedir otra.',
+    });
+
+    prisma.solicitudCambio.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('unique', {
+        code: 'P2002',
+        clientVersion: 'x',
+      }),
+    );
+    const e2 = await capturar(
+      service.crear('esp1', Rol.ESPECIALISTA, {
+        tipo: PLAN,
+        plan: Plan.PREMIUM,
+      }),
+    );
+    expect(e2.getResponse()).toMatchObject({ code: 'SOLICITUD_PENDIENTE' });
+  });
+
+  it('aprobar: APROBADA, aplica el plan con PLAN_CAMBIADO en la misma transacción y notifica', async () => {
+    const { prisma, notifications, service } = crear();
+    const fila = {
+      id: 'sol1',
+      tipo: PLAN,
+      solicitanteId: 'esp1',
+      pedidoId: null,
+      pedido: null,
+      categoriasActuales: [],
+      categoriasPropuestas: [],
+      planPropuesto: Plan.PREMIUM,
+    };
+    prisma.solicitudCambio.findUnique.mockResolvedValue(fila);
+    prisma.solicitudCambio.findUniqueOrThrow.mockResolvedValue(fila);
+
+    await service.aprobar('adm1', 'sol1');
+
+    expect(prisma.perfilEspecialista.upsert).toHaveBeenCalledWith({
+      where: { usuarioId: 'esp1' },
+      create: { usuarioId: 'esp1', plan: Plan.PREMIUM },
+      update: { plan: Plan.PREMIUM },
+      select: { usuarioId: true, plan: true },
+    });
+    expect(registros(prisma)).toEqual([
+      expect.objectContaining({
+        accion: 'SOLICITUD_APROBADA',
+        metadata: {
+          tipo: PLAN,
+          solicitanteId: 'esp1',
+          aplicado: Plan.PREMIUM,
+        },
+      }),
+      expect.objectContaining({
+        accion: 'PLAN_CAMBIADO',
+        entidadId: 'esp1',
+        metadata: { de: Plan.GRATUITO, a: Plan.PREMIUM, solicitudId: 'sol1' },
+      }),
+    ]);
+    expect(prisma.especialistaCategoria.deleteMany).not.toHaveBeenCalled();
+    expect(notifications.notify).toHaveBeenCalledWith(
+      'esp1',
+      {
+        tipo: 'SOLICITUD_APROBADA',
+        contenido: 'Se aprobó tu pase al plan Premium.',
+      },
+      'adm1',
+    );
+  });
+
+  it('rechazar: notificación con el motivo; cancelar: actor ESPECIALISTA', async () => {
+    const { prisma, notifications, service } = crear();
+    prisma.solicitudCambio.findUniqueOrThrow.mockResolvedValue({
+      id: 'sol1',
+      tipo: PLAN,
+      solicitanteId: 'esp1',
+      pedidoId: null,
+      pedido: null,
+      categoriasActuales: [],
+      categoriasPropuestas: [],
+      planPropuesto: Plan.PREMIUM,
+    });
+    await service.rechazar('adm1', 'sol1', 'sin pago');
+    expect(notifications.notify).toHaveBeenCalledWith(
+      'esp1',
+      {
+        tipo: 'SOLICITUD_RECHAZADA',
+        contenido: 'Se rechazó tu pase al plan Premium: sin pago',
+      },
+      'adm1',
+    );
+
+    prisma.registroAuditoria.create.mockClear();
+    prisma.solicitudCambio.updateManyAndReturn.mockResolvedValue([
+      { tipo: PLAN, pedidoId: null },
+    ]);
+    prisma.solicitudCambio.findUnique.mockResolvedValue({
+      id: 'sol1',
+      tipo: PLAN,
+      solicitanteId: 'esp1',
+      categoriasActuales: [],
+      categoriasPropuestas: [],
+    });
+    await service.cancelar('esp1', 'sol1');
+    expect(registros(prisma)[0]).toMatchObject({
+      actorRol: Rol.ESPECIALISTA,
+      accion: 'SOLICITUD_CANCELADA',
+    });
   });
 });
