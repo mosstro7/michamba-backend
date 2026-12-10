@@ -8,6 +8,7 @@ import {
 import {
   EstadoPedido,
   EstadoSolicitud,
+  Plan,
   Prisma,
   Rol,
   TipoSolicitud,
@@ -22,15 +23,31 @@ import {
   SOLICITUD_SELECT,
 } from './solicitudes-vista';
 import { registroAuditoria } from '../auditoria/auditoria';
+import { aplicarPlan } from '../admin/plan';
+
+const MENSAJE_PENDIENTE: Record<TipoSolicitud, string> = {
+  CAMBIO_RUBRO_PEDIDO:
+    'Este pedido ya tiene una solicitud de cambio de rubro pendiente. Cancelala para pedir otra.',
+  CAMBIO_OFICIOS:
+    'Ya tenés una solicitud de cambio de oficios pendiente. Cancelala para pedir otra.',
+  CAMBIO_PLAN:
+    'Ya tenés una solicitud para pasar al plan Premium pendiente. Cancelala para pedir otra.',
+};
+
+/** El tipo fija el rol: rubro lo pide el CLIENTE; oficios y plan, el ESPECIALISTA. */
+const rolDelTipo = (tipo: TipoSolicitud) =>
+  tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO ? Rol.CLIENTE : Rol.ESPECIALISTA;
+
+const NOMBRE_PLAN: Record<Plan, string> = {
+  GRATUITO: 'Gratuito',
+  PREMIUM: 'Premium',
+};
 
 const yaPendiente = (tipo: TipoSolicitud) =>
   new ConflictException({
     statusCode: 409,
     code: 'SOLICITUD_PENDIENTE',
-    message:
-      tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-        ? 'Este pedido ya tiene una solicitud de cambio de rubro pendiente. Cancelala para pedir otra.'
-        : 'Ya tenés una solicitud de cambio de oficios pendiente. Cancelala para pedir otra.',
+    message: MENSAJE_PENDIENTE[tipo],
   });
 
 @Injectable()
@@ -44,10 +61,7 @@ export class SolicitudesService {
 
   async crear(userId: string, rol: Rol, dto: CrearSolicitudDto) {
     const motivo = dto.motivo?.trim() || null;
-    const datos =
-      dto.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-        ? await this.validarRubro(userId, rol, dto)
-        : await this.validarOficios(userId, rol, dto);
+    const datos = await this.validar(userId, rol, dto);
 
     const pendiente = await this.prisma.solicitudCambio.findFirst({
       where: {
@@ -61,7 +75,9 @@ export class SolicitudesService {
     });
     if (pendiente) throw yaPendiente(dto.tipo);
 
-    let creada;
+    let creada: Prisma.SolicitudCambioGetPayload<{
+      select: typeof SOLICITUD_SELECT;
+    }>;
     try {
       creada = await this.prisma.$transaction(async (tx) => {
         const fila = await tx.solicitudCambio.create({
@@ -71,6 +87,7 @@ export class SolicitudesService {
             pedidoId: datos.pedidoId,
             categoriasActuales: datos.actuales,
             categoriasPropuestas: datos.propuestas,
+            planPropuesto: datos.planPropuesto,
             motivo,
           },
           select: SOLICITUD_SELECT,
@@ -85,6 +102,9 @@ export class SolicitudesService {
             tipo: fila.tipo,
             actuales: fila.categoriasActuales,
             propuestas: fila.categoriasPropuestas,
+            ...(fila.planPropuesto && {
+              plan: { de: datos.planActual, a: fila.planPropuesto },
+            }),
             conMotivo: motivo !== null,
           },
         });
@@ -102,12 +122,68 @@ export class SolicitudesService {
     }
 
     const [vista] = await conNombresDeCategorias(this.prisma, [creada]);
-    await this.avisarAdmins(userId, vista.pedidoId, (quien) =>
-      vista.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-        ? `${quien} pidió cambiar el rubro del pedido "${vista.pedido?.titulo}" de ${vista.actuales[0]?.nombre} a ${vista.propuestas[0]?.nombre}.`
-        : `${quien} pidió cambiar sus oficios.`,
-    );
+    await this.avisarAdmins(userId, vista.pedidoId, (quien) => {
+      switch (vista.tipo) {
+        case TipoSolicitud.CAMBIO_RUBRO_PEDIDO:
+          return `${quien} pidió cambiar el rubro del pedido "${vista.pedido?.titulo}" de ${vista.actuales[0]?.nombre} a ${vista.propuestas[0]?.nombre}.`;
+        case TipoSolicitud.CAMBIO_OFICIOS:
+          return `${quien} pidió cambiar sus oficios.`;
+        default: // CAMBIO_PLAN
+          return `${quien} pidió pasar al plan ${NOMBRE_PLAN[vista.planPropuesto ?? Plan.PREMIUM]}.`;
+      }
+    });
     return vista;
+  }
+
+  private async validar(
+    userId: string,
+    rol: Rol,
+    dto: CrearSolicitudDto,
+  ): Promise<{
+    pedidoId: string | null;
+    actuales: string[];
+    propuestas: string[];
+    planPropuesto?: Plan;
+    planActual?: Plan;
+  }> {
+    switch (dto.tipo) {
+      case TipoSolicitud.CAMBIO_RUBRO_PEDIDO:
+        return this.validarRubro(userId, rol, dto);
+      case TipoSolicitud.CAMBIO_OFICIOS:
+        return this.validarOficios(userId, rol, dto);
+      case TipoSolicitud.CAMBIO_PLAN:
+        return this.validarPlan(userId, rol, dto);
+    }
+  }
+
+  /** Decisión 8a (Tanda Q): solo para pasar a PREMIUM (lo valida el DTO). */
+  private async validarPlan(userId: string, rol: Rol, dto: CrearSolicitudDto) {
+    if (rol !== Rol.ESPECIALISTA) {
+      throw new ForbiddenException(
+        'Solo un especialista puede pedir un cambio de plan',
+      );
+    }
+    const planPropuesto = dto.plan!;
+    // Sin fila de perfil = GRATUITO, mismo criterio que calcularCupo.
+    const perfil = await this.prisma.perfilEspecialista.findUnique({
+      where: { usuarioId: userId },
+      select: { plan: true },
+    });
+    const planActual = perfil?.plan ?? Plan.GRATUITO;
+    if (planActual === planPropuesto) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'PLAN_YA_ACTIVO',
+        message: `Ya tenés el plan ${NOMBRE_PLAN[planPropuesto]}.`,
+      });
+    }
+    return {
+      pedidoId: null,
+      actuales: [],
+      propuestas: [],
+      planPropuesto,
+      planActual,
+    };
   }
 
   private async validarRubro(userId: string, rol: Rol, dto: CrearSolicitudDto) {
@@ -235,14 +311,7 @@ export class SolicitudesService {
       });
       if (!fila) return 0;
       await registroAuditoria(tx, {
-        // El tipo fija el rol: rubro lo pide el CLIENTE, oficios el ESPECIALISTA.
-        actor: {
-          id: userId,
-          rol:
-            fila.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-              ? Rol.CLIENTE
-              : Rol.ESPECIALISTA,
-        },
+        actor: { id: userId, rol: rolDelTipo(fila.tipo) },
         accion: 'SOLICITUD_CANCELADA',
         entidad: 'SOLICITUD',
         entidadId: id,
@@ -293,6 +362,7 @@ export class SolicitudesService {
         solicitanteId: true,
         pedidoId: true,
         categoriasPropuestas: true,
+        planPropuesto: true,
       },
     });
     if (!solicitud) throw new NotFoundException('Solicitud no encontrada');
@@ -320,9 +390,22 @@ export class SolicitudesService {
         metadata: {
           tipo: solicitud.tipo,
           solicitanteId: solicitud.solicitanteId,
-          aplicado: solicitud.categoriasPropuestas,
+          aplicado: solicitud.planPropuesto ?? solicitud.categoriasPropuestas,
         },
       });
+
+      if (solicitud.tipo === TipoSolicitud.CAMBIO_PLAN) {
+        // Mismo helper que PATCH /admin/usuarios/:id/plan: PLAN_CAMBIADO con
+        // { de, a } en la misma transacción que SOLICITUD_APROBADA.
+        await aplicarPlan(
+          tx,
+          adminId,
+          solicitud.solicitanteId,
+          solicitud.planPropuesto!,
+          { solicitudId: id },
+        );
+        return;
+      }
 
       if (solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO) {
         // Escritura condicional: si el pedido dejó de estar ABIERTO, no se toca.
@@ -365,10 +448,7 @@ export class SolicitudesService {
       solicitud.solicitanteId,
       {
         tipo: 'SOLICITUD_APROBADA',
-        contenido:
-          solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-            ? `Se aprobó el cambio de rubro de tu pedido "${vista.pedido?.titulo}" a ${vista.propuestas[0]?.nombre}.`
-            : 'Se aprobó el cambio de tus oficios.',
+        contenido: this.textoAprobada(vista),
         ...(solicitud.pedidoId && { pedidoId: solicitud.pedidoId }),
       },
       adminId,
@@ -418,15 +498,34 @@ export class SolicitudesService {
       vista.solicitanteId,
       {
         tipo: 'SOLICITUD_RECHAZADA',
-        contenido:
-          vista.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO
-            ? `Se rechazó el cambio de rubro de tu pedido "${vista.pedido?.titulo}": ${motivo}`
-            : `Se rechazó el cambio de tus oficios: ${motivo}`,
+        contenido: this.textoRechazada(vista, motivo),
         ...(vista.pedidoId && { pedidoId: vista.pedidoId }),
       },
       adminId,
     );
     return vista;
+  }
+
+  private textoAprobada(vista: VistaAdmin) {
+    switch (vista.tipo) {
+      case TipoSolicitud.CAMBIO_RUBRO_PEDIDO:
+        return `Se aprobó el cambio de rubro de tu pedido "${vista.pedido?.titulo}" a ${vista.propuestas[0]?.nombre}.`;
+      case TipoSolicitud.CAMBIO_OFICIOS:
+        return 'Se aprobó el cambio de tus oficios.';
+      case TipoSolicitud.CAMBIO_PLAN:
+        return `Se aprobó tu pase al plan ${NOMBRE_PLAN[vista.planPropuesto ?? Plan.PREMIUM]}.`;
+    }
+  }
+
+  private textoRechazada(vista: VistaAdmin, motivo: string) {
+    switch (vista.tipo) {
+      case TipoSolicitud.CAMBIO_RUBRO_PEDIDO:
+        return `Se rechazó el cambio de rubro de tu pedido "${vista.pedido?.titulo}": ${motivo}`;
+      case TipoSolicitud.CAMBIO_OFICIOS:
+        return `Se rechazó el cambio de tus oficios: ${motivo}`;
+      case TipoSolicitud.CAMBIO_PLAN:
+        return `Se rechazó tu pase al plan ${NOMBRE_PLAN[vista.planPropuesto ?? Plan.PREMIUM]}: ${motivo}`;
+    }
   }
 
   private async vistaAdmin(id: string) {
@@ -438,3 +537,5 @@ export class SolicitudesService {
     return vista;
   }
 }
+
+type VistaAdmin = Awaited<ReturnType<SolicitudesService['vistaAdmin']>>;

@@ -24,8 +24,13 @@ const crear = (
       ),
     },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
+    solicitudCambio: {
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
+    },
     notificacion: {
-      create: jest.fn(({ data }) => Promise.resolve({ id: 'not1', leido: false, ...data })),
+      create: jest.fn(({ data }) =>
+        Promise.resolve({ id: 'not1', leido: false, ...data }),
+      ),
     },
     $transaction: jest.fn(),
   };
@@ -161,14 +166,56 @@ describe('AdminService.updatePlan', () => {
 
     const r = await service.updatePlan('adm1', 'u1', Plan.PREMIUM);
 
-    expect(r).toEqual({ id: 'u1', plan: Plan.PREMIUM });
+    expect(r).toEqual({
+      id: 'u1',
+      plan: Plan.PREMIUM,
+      solicitudPlanCancelada: null,
+    });
     expect(datosRegistro(prisma)).toEqual([
       expect.objectContaining({
         accion: 'PLAN_CAMBIADO',
         entidadId: 'u1',
-        metadata: { de: Plan.GRATUITO, a: Plan.PREMIUM },
+        metadata: {
+          de: Plan.GRATUITO,
+          a: Plan.PREMIUM,
+          solicitudPlanCancelada: null,
+        },
       }),
     ]);
+  });
+
+  it('Tanda Q: si el plan cambia, cancela la solicitud CAMBIO_PLAN pendiente en la misma transacción', async () => {
+    const { prisma, service } = crear(ESPECIALISTA);
+    prisma.solicitudCambio.updateManyAndReturn.mockResolvedValue([
+      { id: 'sol9' },
+    ]);
+
+    const r = await service.updatePlan('adm1', 'u1', Plan.PREMIUM);
+
+    expect(prisma.solicitudCambio.updateManyAndReturn).toHaveBeenCalledWith({
+      where: {
+        solicitanteId: 'u1',
+        tipo: 'CAMBIO_PLAN',
+        estado: 'PENDIENTE',
+      },
+      data: { estado: 'CANCELADA' },
+      select: { id: true },
+    });
+    expect(r.solicitudPlanCancelada).toBe('sol9');
+    expect(datosRegistro(prisma)).toEqual([
+      expect.objectContaining({
+        accion: 'PLAN_CAMBIADO',
+        metadata: expect.objectContaining({ solicitudPlanCancelada: 'sol9' }),
+      }),
+    ]);
+  });
+
+  it('Tanda Q: si el plan no cambia, la solicitud pendiente no se toca', async () => {
+    const { prisma, service } = crear(ESPECIALISTA);
+
+    await service.updatePlan('adm1', 'u1', Plan.GRATUITO);
+
+    expect(prisma.solicitudCambio.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
   it('sin fila de perfil cuenta como GRATUITO; pasar a GRATUITO no registra', async () => {
@@ -183,7 +230,8 @@ describe('AdminService.updatePlan', () => {
 
 describe('AdminService.enviarAviso (Tanda P)', () => {
   const ACTIVO = { rol: Rol.CLIENTE, activo: true };
-  const TEXTO = 'Tu pedido tenía un teléfono en la descripción; sacalo, por favor.';
+  const TEXTO =
+    'Tu pedido tenía un teléfono en la descripción; sacalo, por favor.';
 
   it('crea la notificación AVISO_ADMIN y AVISO_ENVIADO en la misma transacción; emite después', async () => {
     const { prisma, service, realtime } = crear(ACTIVO);
@@ -204,11 +252,19 @@ describe('AdminService.enviarAviso (Tanda P)', () => {
       }),
     ]);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(realtime.emitToUser).toHaveBeenCalledWith('u1', 'notification:new', r);
+    expect(realtime.emitToUser).toHaveBeenCalledWith(
+      'u1',
+      'notification:new',
+      r,
+    );
     expect(realtime.emitToUser.mock.invocationCallOrder[0]).toBeGreaterThan(
       prisma.registroAuditoria.create.mock.invocationCallOrder[0],
     );
-    expect(r).toMatchObject({ id: 'not1', tipo: 'AVISO_ADMIN', contenido: TEXTO });
+    expect(r).toMatchObject({
+      id: 'not1',
+      tipo: 'AVISO_ADMIN',
+      contenido: TEXTO,
+    });
   });
 
   it('a un desactivado: 409 USUARIO_INACTIVO sin escribir ni emitir', async () => {
@@ -228,7 +284,11 @@ describe('AdminService.enviarAviso (Tanda P)', () => {
 
   it('a un ADMIN o a sí mismo: 403; inexistente: 404', async () => {
     await expect(
-      crear({ rol: Rol.ADMIN, activo: true }).service.enviarAviso('adm1', 'adm2', TEXTO),
+      crear({ rol: Rol.ADMIN, activo: true }).service.enviarAviso(
+        'adm1',
+        'adm2',
+        TEXTO,
+      ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       crear(ACTIVO).service.enviarAviso('adm1', 'adm1', TEXTO),
@@ -242,7 +302,9 @@ describe('AdminService.enviarAviso (Tanda P)', () => {
     const { prisma, service, realtime } = crear(ACTIVO);
     prisma.registroAuditoria.create.mockRejectedValue(new Error('db'));
 
-    await expect(service.enviarAviso('adm1', 'u1', TEXTO)).rejects.toThrow('db');
+    await expect(service.enviarAviso('adm1', 'u1', TEXTO)).rejects.toThrow(
+      'db',
+    );
     expect(realtime.emitToUser).not.toHaveBeenCalled();
   });
 });

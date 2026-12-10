@@ -1,7 +1,34 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayUnique, IsArray, IsOptional, IsString } from 'class-validator';
+import {
+  ArrayUnique,
+  IsArray,
+  IsOptional,
+  IsString,
+  ValidateIf,
+} from 'class-validator';
+import {
+  ApellidoValido,
+  NOMBRE_MAX,
+  NombreValido,
+} from '../../auth/dto/reglas-usuario';
 
 export class UpdateMeDto {
+  @ApiPropertyOptional({
+    maxLength: NOMBRE_MAX,
+    description: 'Tanda Q: mismas reglas que el registro (trim, 1-60)',
+  })
+  @ValidateIf((o: UpdateMeDto) => o.nombre !== undefined)
+  @NombreValido()
+  nombre?: string;
+
+  @ApiPropertyOptional({
+    maxLength: NOMBRE_MAX,
+    description: 'Tanda Q: mismas reglas que el registro (trim, 1-60)',
+  })
+  @ValidateIf((o: UpdateMeDto) => o.apellido !== undefined)
+  @ApellidoValido()
+  apellido?: string;
+
   @ApiPropertyOptional()
   @IsString()
   @IsOptional()

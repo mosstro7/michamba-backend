@@ -19,6 +19,7 @@ export const SOLICITUD_SELECT = {
   pedidoId: true,
   categoriasActuales: true,
   categoriasPropuestas: true,
+  planPropuesto: true, // Tanda Q: solo CAMBIO_PLAN; null en los otros tipos
   motivo: true,
   estado: true,
   motivoRechazo: true,

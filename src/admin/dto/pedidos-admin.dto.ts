@@ -12,10 +12,8 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import {
-  MOTIVO_CANCELACION_MAX,
-  Recortar,
-} from '../../orders/dto/limites';
+import { Recortar } from '../../common/textos';
+import { MOTIVO_CANCELACION_MAX } from '../../orders/dto/limites';
 
 export const MOTIVO_BAJA_MIN = 10;
 

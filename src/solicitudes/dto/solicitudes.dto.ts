@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { EstadoSolicitud, TipoSolicitud } from '@prisma/client';
+import { EstadoSolicitud, Plan, TipoSolicitud } from '@prisma/client';
 import {
   ArrayUnique,
   IsArray,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -15,6 +16,8 @@ const esRubro = (dto: CrearSolicitudDto) =>
   dto.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO;
 const esOficios = (dto: CrearSolicitudDto) =>
   dto.tipo === TipoSolicitud.CAMBIO_OFICIOS;
+const esPlan = (dto: CrearSolicitudDto) =>
+  dto.tipo === TipoSolicitud.CAMBIO_PLAN;
 
 export class CrearSolicitudDto {
   @ApiProperty({ enum: TipoSolicitud })
@@ -45,6 +48,17 @@ export class CrearSolicitudDto {
   @ArrayUnique()
   @IsString({ each: true })
   categoriaIds?: string[];
+
+  // Decisión 8a (Tanda Q): la solicitud de plan es solo para pasar a PREMIUM.
+  @ApiPropertyOptional({
+    enum: [Plan.PREMIUM],
+    description: 'Plan pedido. Obligatorio en CAMBIO_PLAN; solo PREMIUM.',
+  })
+  @ValidateIf(esPlan)
+  @IsIn([Plan.PREMIUM], {
+    message: 'Solo se puede pedir pasar al plan PREMIUM',
+  })
+  plan?: Plan;
 
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()

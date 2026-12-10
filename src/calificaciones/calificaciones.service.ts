@@ -219,9 +219,11 @@ export class CalificacionesService {
       throw new NotFoundException('Cliente no encontrado');
     }
 
+    // Tanda Q: las ocultas por el admin no se listan ni cuentan.
     const where = {
       clienteId,
       direccion: DireccionCalificacion.ESPECIALISTA_A_CLIENTE,
+      ocultaEn: null,
     };
     const [agregado, calificaciones] = await Promise.all([
       this.prisma.calificacion.aggregate({

@@ -132,13 +132,22 @@ export class UsersService {
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const [{ plan, usadas, limite, proximaLiberacion }, pendiente] =
+    const [{ plan, usadas, limite, proximaLiberacion }, pendiente, planPend] =
       await Promise.all([
         calcularCupo(this.prisma, userId),
         this.prisma.solicitudCambio.findFirst({
           where: {
             solicitanteId: userId,
             tipo: TipoSolicitud.CAMBIO_OFICIOS,
+            estado: EstadoSolicitud.PENDIENTE,
+          },
+          select: SOLICITUD_SELECT,
+        }),
+        // Tanda Q: la solicitud de pasar a Premium pendiente, o null.
+        this.prisma.solicitudCambio.findFirst({
+          where: {
+            solicitanteId: userId,
+            tipo: TipoSolicitud.CAMBIO_PLAN,
             estado: EstadoSolicitud.PENDIENTE,
           },
           select: SOLICITUD_SELECT,
@@ -153,11 +162,16 @@ export class UsersService {
       plan,
       cupo: { usadas, limite, proximaLiberacion },
       solicitudOficios,
+      solicitudPlan: planPend
+        ? (await conNombresDeCategorias(this.prisma, [planPend]))[0]
+        : null,
     };
   }
 
   async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
     const {
+      nombre,
+      apellido,
       telefono,
       barrio,
       descripcion,
@@ -217,10 +231,17 @@ export class UsersService {
         }
       }
 
-      if (telefono !== undefined || barrio !== undefined) {
+      if (
+        nombre !== undefined ||
+        apellido !== undefined ||
+        telefono !== undefined ||
+        barrio !== undefined
+      ) {
         await tx.usuario.update({
           where: { id: userId },
           data: {
+            ...(nombre !== undefined && { nombre }),
+            ...(apellido !== undefined && { apellido }),
             ...(telefono !== undefined && { telefono }),
             ...(barrio !== undefined && { barrio }),
           },
@@ -290,9 +311,11 @@ export class UsersService {
 
     // Solo las reseñas cliente→especialista: las que escribe el especialista
     // sobre clientes nunca se muestran acá (el endpoint es público).
+    // Tanda Q: las ocultas por el admin no se listan ni cuentan.
     const where = {
       especialistaId: id,
       direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+      ocultaEn: null,
     };
     const [calificaciones, agregado, totalTrabajosFinalizados] =
       await Promise.all([

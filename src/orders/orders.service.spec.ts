@@ -107,7 +107,14 @@ describe('OrdersService.feed', () => {
   it('otros sin oficios: todos los rubros, con puedeProponer false', async () => {
     const { prisma, service } = crear([]);
     prisma.pedido.findMany.mockResolvedValue([
-      { id: 'p1', categoriaId: 'cat-carp', clienteId: 'cli1', propuestas: [] },
+      {
+        id: 'p1',
+        categoriaId: 'cat-carp',
+        clienteId: 'cli1',
+        propuestas: [],
+        fotos: [],
+        _count: { propuestas: 0, fotos: 0 },
+      },
     ]);
 
     const r = await service.feed('esp1', { alcance: 'otros' });
@@ -118,6 +125,9 @@ describe('OrdersService.feed', () => {
         id: 'p1',
         categoriaId: 'cat-carp',
         clienteId: 'cli1',
+        _count: { propuestas: 0 },
+        fotoPortada: null,
+        cantidadFotos: 0,
         cliente: { calificacion: { promedio: null, cantidad: 0 } },
         puedeProponer: false,
         yaPropuse: false,
@@ -128,8 +138,20 @@ describe('OrdersService.feed', () => {
   it('marca puedeProponer y yaPropuse y no expone las propuestas', async () => {
     const { prisma, service } = crear([PLOMERIA]);
     prisma.pedido.findMany.mockResolvedValue([
-      { id: 'p1', categoriaId: 'cat-plom', propuestas: [{ id: 'prop1' }] },
-      { id: 'p2', categoriaId: 'cat-plom', propuestas: [] },
+      {
+        id: 'p1',
+        categoriaId: 'cat-plom',
+        propuestas: [{ id: 'prop1' }],
+        fotos: [],
+        _count: { propuestas: 0, fotos: 0 },
+      },
+      {
+        id: 'p2',
+        categoriaId: 'cat-plom',
+        propuestas: [],
+        fotos: [],
+        _count: { propuestas: 0, fotos: 0 },
+      },
     ]);
 
     const r = await service.feed('esp1', {});
@@ -179,6 +201,7 @@ describe('OrdersService.findOne: privacidad', () => {
   const PEDIDO = {
     id: 'ped1',
     clienteId: 'cli1',
+    fotos: [],
     propuestas: [
       {
         id: 'prop1',
@@ -237,7 +260,7 @@ describe('OrdersService.findOne: privacidad', () => {
 });
 
 describe('OrdersService.findOne: solicitudPendiente', () => {
-  const PEDIDO = { id: 'ped1', clienteId: 'cli1', propuestas: [] };
+  const PEDIDO = { id: 'ped1', clienteId: 'cli1', propuestas: [], fotos: [] };
 
   it('el dueño ve su solicitud de rubro pendiente con nombres de categorías', async () => {
     const { prisma, service } = crear();
@@ -303,7 +326,11 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
       propuesta: {
         findFirst: jest
           .fn()
-          .mockResolvedValue({ id: 'prop1', especialistaId: 'esp1', precioOferta: 1000 }),
+          .mockResolvedValue({
+            id: 'prop1',
+            especialistaId: 'esp1',
+            precioOferta: 1000,
+          }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         updateManyAndReturn: jest
           .fn()
@@ -322,8 +349,8 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
     };
     prisma.$transaction.mockImplementation((arg: unknown) =>
       typeof arg === 'function'
-      ? (arg as (tx: unknown) => Promise<unknown>)(prisma)
-      : Promise.all(arg as unknown[]),
+        ? (arg as (tx: unknown) => Promise<unknown>)(prisma)
+        : Promise.all(arg as unknown[]),
     );
     const notifications = { notify: jest.fn() };
     const service = new OrdersService(
@@ -336,7 +363,10 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
   it('finalizar: desenlace FINALIZADO en la propuesta y calificación con propuestaId, en una transacción', async () => {
     const { prisma, service } = crearTransiciones();
 
-    const r = await service.finalizar('ped1', 'cli1', { puntuacion: 5, comentario: 'Bien' });
+    const r = await service.finalizar('ped1', 'cli1', {
+      puntuacion: 5,
+      comentario: 'Bien',
+    });
 
     expect(r).toEqual({ id: 'cal1' });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -384,10 +414,12 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
         canceladoEn: expect.any(Date),
       },
     });
-    expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0]).toMatchObject({
-      where: { pedidoId: 'ped1', estado: 'ACEPTADA' },
-      data: { estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' },
-    });
+    expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0]).toMatchObject(
+      {
+        where: { pedidoId: 'ped1', estado: 'ACEPTADA' },
+        data: { estado: 'CANCELADA', desenlace: 'CANCELADO_POR_CLIENTE' },
+      },
+    );
   });
 
   it('se retira el especialista: pedido ABIERTO y propuesta RETIRADA con desenlace ESPECIALISTA_SE_RETIRO', async () => {
@@ -423,6 +455,8 @@ describe('OrdersService: reputación y privacidad de cliente.calificacion', () =
     id: 'ped1',
     clienteId: 'cli1',
     cliente: { id: 'cli1', nombre: 'Ana' },
+    fotos: [],
+    _count: { propuestas: 0, fotos: 0 },
     propuestas: [
       {
         id: 'prop1',
@@ -534,7 +568,12 @@ describe('OrdersService.cancel: pedido ABIERTO (Tanda P)', () => {
   it('pedido primero y condicional; PENDIENTE a CANCELADA sin desenlace; solicitud de rubro cancelada', async () => {
     const { prisma, service } = crearAbierto();
 
-    const r = await service.cancel('ped1', 'cli1', Rol.CLIENTE, '  Ya lo arreglé  ');
+    const r = await service.cancel(
+      'ped1',
+      'cli1',
+      Rol.CLIENTE,
+      '  Ya lo arreglé  ',
+    );
 
     expect(r).toEqual({ estado: 'CANCELADO' });
     expect(prisma.pedido.updateMany.mock.calls[0][0]).toEqual({
@@ -603,11 +642,15 @@ describe('OrdersService.cancel: pedido ABIERTO (Tanda P)', () => {
 
     await service.cancel('ped1', 'cli1', Rol.CLIENTE, '   ');
 
-    expect(prisma.pedido.updateMany.mock.calls[0][0].data.motivoCancelacion).toBeNull();
+    expect(
+      prisma.pedido.updateMany.mock.calls[0][0].data.motivoCancelacion,
+    ).toBeNull();
     expect(
       prisma.registroAuditoria.create.mock.calls[0][0].data.metadata.conMotivo,
     ).toBe(false);
-    expect(notifications.notify.mock.calls[0][1].contenido).not.toContain('Motivo');
+    expect(notifications.notify.mock.calls[0][1].contenido).not.toContain(
+      'Motivo',
+    );
   });
 
   it('si lo aceptaron o cancelaron en el medio: 409 sin tocar propuestas ni avisar', async () => {
@@ -642,7 +685,10 @@ describe('OrdersService.cancel: pedido ABIERTO (Tanda P)', () => {
 
   it('EN_PROGRESO sigue exigiendo motivo: 400 sin escribir', async () => {
     const { prisma, service } = crearAbierto();
-    prisma.pedido.findUnique.mockResolvedValue({ ...ABIERTO, estado: 'EN_PROGRESO' });
+    prisma.pedido.findUnique.mockResolvedValue({
+      ...ABIERTO,
+      estado: 'EN_PROGRESO',
+    });
 
     await expect(
       service.cancel('ped1', 'cli1', Rol.CLIENTE, '  '),
@@ -652,7 +698,10 @@ describe('OrdersService.cancel: pedido ABIERTO (Tanda P)', () => {
 
   it('FINALIZADO o CANCELADO: 400', async () => {
     const { prisma, service } = crearAbierto();
-    prisma.pedido.findUnique.mockResolvedValue({ ...ABIERTO, estado: 'FINALIZADO' });
+    prisma.pedido.findUnique.mockResolvedValue({
+      ...ABIERTO,
+      estado: 'FINALIZADO',
+    });
 
     await expect(
       service.cancel('ped1', 'cli1', Rol.CLIENTE, 'x'),
@@ -669,6 +718,7 @@ describe('OrdersService.findOne: motivoCancelacion (decisión 7a)', () => {
     motivoCancelacion: 'Datos de contacto en la descripción',
     canceladoEn: new Date('2026-12-08T22:00:00Z'),
     propuestas: [],
+    fotos: [],
   };
 
   it('el ESPECIALISTA no lo recibe; sí canceladoPor y canceladoEn', async () => {
@@ -689,8 +739,14 @@ describe('OrdersService.findOne: motivoCancelacion (decisión 7a)', () => {
     const cliente = await service.findOne('ped1', 'cli1', Rol.CLIENTE);
     const admin = await service.findOne('ped1', 'adm1', Rol.ADMIN);
 
-    expect(cliente).toHaveProperty('motivoCancelacion', CANCELADO.motivoCancelacion);
-    expect(admin).toHaveProperty('motivoCancelacion', CANCELADO.motivoCancelacion);
+    expect(cliente).toHaveProperty(
+      'motivoCancelacion',
+      CANCELADO.motivoCancelacion,
+    );
+    expect(admin).toHaveProperty(
+      'motivoCancelacion',
+      CANCELADO.motivoCancelacion,
+    );
   });
 });
 
@@ -740,12 +796,17 @@ describe('OrdersService.editar (Tanda P)', () => {
       costoAproximado: 8000,
     });
 
-    expect(r).toMatchObject({ titulo: 'Pérdida en la cocina', costoAproximado: 8000 });
+    expect(r).toMatchObject({
+      titulo: 'Pérdida en la cocina',
+      costoAproximado: 8000,
+    });
     expect(prisma.pedido.update.mock.calls[0][0]).toMatchObject({
       where: { id: 'ped1' },
       data: { titulo: 'Pérdida en la cocina', costoAproximado: 8000 },
     });
-    expect(prisma.pedido.update.mock.calls[0][0].data).not.toHaveProperty('barrio');
+    expect(prisma.pedido.update.mock.calls[0][0].data).not.toHaveProperty(
+      'barrio',
+    );
     const reg = prisma.registroAuditoria.create.mock.calls[0][0].data;
     expect(reg).toMatchObject({
       accion: 'PEDIDO_EDITADO',
@@ -763,11 +824,16 @@ describe('OrdersService.editar (Tanda P)', () => {
 
   it('costoAproximado null lo borra', async () => {
     const { prisma, service } = crearEdicion();
-    prisma.pedido.findUniqueOrThrow.mockResolvedValue({ ...ACTUAL, costoAproximado: 5000 });
+    prisma.pedido.findUniqueOrThrow.mockResolvedValue({
+      ...ACTUAL,
+      costoAproximado: 5000,
+    });
 
     await service.editar('ped1', 'cli1', { costoAproximado: null });
 
-    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({ costoAproximado: null });
+    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
+      costoAproximado: null,
+    });
   });
 
   it('con propuestas PENDIENTE: 409 PEDIDO_CON_PROPUESTAS sin escribir', async () => {
@@ -817,7 +883,10 @@ describe('OrdersService.editar (Tanda P)', () => {
 
   it('EN_PROGRESO: 409 PEDIDO_NO_ABIERTO sin abrir la transacción', async () => {
     const { prisma, service } = crearEdicion();
-    prisma.pedido.findUnique.mockResolvedValue({ clienteId: 'cli1', estado: 'EN_PROGRESO' });
+    prisma.pedido.findUnique.mockResolvedValue({
+      clienteId: 'cli1',
+      estado: 'EN_PROGRESO',
+    });
 
     await expect(
       service.editar('ped1', 'cli1', { titulo: 'Otro' }),

@@ -21,6 +21,12 @@ import { UpdateActivoDto } from './dto/update-activo.dto';
 import { AdminPedidosService } from './admin-pedidos.service';
 import { BajaPedidoDto, ListarPedidosAdminDto } from './dto/pedidos-admin.dto';
 import { AvisoDto } from './dto/aviso.dto';
+import { AdminCalificacionesService } from './admin-calificaciones.service';
+import { FotosService } from '../fotos/fotos.service';
+import {
+  ListarCalificacionesAdminDto,
+  MotivoModeracionDto,
+} from './dto/calificaciones-admin.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -31,6 +37,8 @@ export class AdminController {
   constructor(
     private readonly adminService: AdminService,
     private readonly adminPedidos: AdminPedidosService,
+    private readonly adminCalificaciones: AdminCalificacionesService,
+    private readonly fotos: FotosService,
   ) {}
 
   @Get('usuarios')
@@ -95,6 +103,53 @@ export class AdminController {
     @CurrentUser() user: { id: string },
   ) {
     return this.adminPedidos.darDeBaja(user.id, id, dto.motivo);
+  }
+
+  @Get('calificaciones')
+  @ApiOperation({
+    summary:
+      'Listar reseñas (Tanda Q): filtros direccion, oculta (true/false), especialistaId, clienteId; cursor y limit. Devuelve { items, nextCursor }, las más nuevas primero. Incluye las ocultas',
+  })
+  listarCalificaciones(@Query() dto: ListarCalificacionesAdminDto) {
+    return this.adminCalificaciones.listar(dto);
+  }
+
+  @Patch('calificaciones/:id/ocultar')
+  @ApiOperation({
+    summary:
+      'Ocultar una reseña con motivo (1 a 500): deja de verse y de contar en los promedios. Notifica RESENA_OCULTADA solo al autor. 409 RESENA_YA_OCULTA',
+  })
+  ocultarCalificacion(
+    @Param('id') id: string,
+    @Body() dto: MotivoModeracionDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminCalificaciones.ocultar(user.id, id, dto.motivo);
+  }
+
+  @Patch('calificaciones/:id/mostrar')
+  @ApiOperation({
+    summary:
+      'Volver a mostrar una reseña oculta. Sin notificación. 409 RESENA_NO_OCULTA',
+  })
+  mostrarCalificacion(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.adminCalificaciones.mostrar(user.id, id);
+  }
+
+  @Patch('fotos/:id')
+  @ApiOperation({
+    summary:
+      'Tanda Q: quitar una foto de pedido con motivo (1 a 500), en cualquier estado del pedido. Borra el archivo, la foto queda RECHAZADA y se avisa al cliente (FOTO_QUITADA). 409 FOTO_YA_QUITADA',
+  })
+  quitarFoto(
+    @Param('id') id: string,
+    @Body() dto: MotivoModeracionDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.fotos.quitar(user.id, id, dto.motivo);
   }
 
   // Compatibilidad con el front actual: DELETE ya no borra, desactiva, y

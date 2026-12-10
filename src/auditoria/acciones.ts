@@ -13,6 +13,10 @@ export const ACCIONES_AUDITORIA = [
   'PEDIDO_CANCELADO',
   'PEDIDO_DADO_DE_BAJA',
   'PEDIDO_FINALIZADO',
+  // Fotos de pedidos (Tanda Q)
+  'FOTO_SUBIDA',
+  'FOTO_BORRADA',
+  'FOTO_MODERADA',
   'TRABAJO_ABANDONADO',
   // Propuestas
   'PROPUESTA_ENVIADA',
@@ -23,6 +27,8 @@ export const ACCIONES_AUDITORIA = [
   'PROPUESTA_ACEPTADA',
   // Reseñas
   'RESENA_CREADA',
+  'RESENA_OCULTADA', // Tanda Q
+  'RESENA_MOSTRADA', // Tanda Q
   // Solicitudes de cambio
   'SOLICITUD_CREADA',
   'SOLICITUD_CANCELADA',
@@ -53,6 +59,7 @@ export const ENTIDADES_AUDITORIA = [
   'SOLICITUD',
   'ADJUNTO',
   'REPORTE',
+  'FOTO', // Tanda Q
 ] as const;
 
 export type EntidadAuditoria = (typeof ENTIDADES_AUDITORIA)[number];

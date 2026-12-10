@@ -18,6 +18,8 @@ export const TIPOS_NOTIFICACION = [
   'SOLICITUD_RECHAZADA',
   'CALIFICACION_RECIBIDA',
   'AVISO_ADMIN',
+  'RESENA_OCULTADA', // Tanda Q: solo al autor de la reseña
+  'FOTO_QUITADA', // Tanda Q: al cliente cuando el admin quita una foto
 ] as const;
 
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];

@@ -71,6 +71,14 @@ enum EstadoVerificacion {
 enum TipoSolicitud {
   CAMBIO_RUBRO_PEDIDO
   CAMBIO_OFICIOS
+  CAMBIO_PLAN // Tanda Q: el especialista pide pasar a PREMIUM
+}
+
+// Tanda Q: fotos de pedidos con posmoderación. Se ven al subirlas (VISIBLE);
+// el admin puede quitar una (RECHAZADA) y el archivo se borra de Cloudinary.
+enum EstadoFoto {
+  VISIBLE
+  RECHAZADA
 }
 
 enum EstadoSolicitud {
@@ -111,6 +119,7 @@ model Usuario {
   calificacionesComoEspecialista Calificacion[] @relation("CalificacionesComoEspecialista")
   adjuntosVerificacion           AdjuntoVerificacion[]
   solicitudesCambio              SolicitudCambio[]
+  fotosSubidas                   Foto[]
 
   @@map("usuarios")
 }
@@ -182,6 +191,7 @@ model Pedido {
   reclamos     Reclamo[]
   calificaciones Calificacion[]
   solicitudesCambio SolicitudCambio[]
+  fotos          Foto[]
 
   @@map("pedidos")
 }
@@ -312,6 +322,12 @@ model Calificacion {
   puntuacion     Int
   comentario     String?
   creadoEn       DateTime @default(now())
+  // Tanda Q: moderación. Una reseña no se edita ni se borra; el admin puede
+  // ocultarla (deja de verse y de contar en el promedio) y volver a mostrarla.
+  // null = visible. ocultaPorId sin FK, como revisadoPorId.
+  ocultaEn           DateTime?
+  ocultaPorId        String?
+  motivoOcultamiento String?
 
   pedido       Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   propuesta    Propuesta  @relation(fields: [propuestaId], references: [id], onDelete: Cascade)
@@ -361,17 +377,23 @@ model AdjuntoVerificacion {
   @@map("adjuntos_verificacion")
 }
 
-// Solicitudes de cambio que aprueba el admin: rubro de un pedido (CLIENTE) u
-// oficios del especialista. Los dos tipos usan el mismo par de listas de ids de
-// categoría (rubro: lista de un elemento; oficios: lista completa).
+// Solicitudes de cambio que aprueba el admin: rubro de un pedido (CLIENTE),
+// oficios del especialista o plan del especialista (Tanda Q). Rubro y oficios
+// usan el mismo par de listas de ids de categoría (rubro: lista de un elemento;
+// oficios: lista completa). CAMBIO_PLAN deja las listas vacías y usa
+// planPropuesto (hoy solo PREMIUM).
 //
-// ATENCIÓN: en la base existen dos índices únicos PARCIALES que Prisma no
-// modela (migración 20261203120000_tanda_h2_solicitudes_cambio):
+// ATENCIÓN: en la base existen tres índices únicos PARCIALES que Prisma no
+// modela (migraciones 20261203120000_tanda_h2_solicitudes_cambio y
+// 20261210120001_tanda_q_solicitud_plan_indice):
 //   solicitud_rubro_pendiente_unica   ON ("pedidoId")
 //     WHERE estado = 'PENDIENTE' AND tipo = 'CAMBIO_RUBRO_PEDIDO'
 //   solicitud_oficios_pendiente_unica ON ("solicitanteId")
 //     WHERE estado = 'PENDIENTE' AND tipo = 'CAMBIO_OFICIOS'
-// Garantizan una sola solicitud PENDIENTE por pedido y por especialista.
+//   solicitud_plan_pendiente_unica    ON ("solicitanteId")
+//     WHERE estado = 'PENDIENTE' AND tipo = 'CAMBIO_PLAN'
+// Garantizan una sola solicitud PENDIENTE por pedido y, por especialista, una
+// de oficios y una de plan.
 // Con Prisma 6 (03/12/2026), `migrate diff --from-schema-datasource` no los
 // propone borrar (dio vacío después de aplicarlos). Si una versión futura de
 // Prisma generara DROP INDEX de ellos, hay que sacar esas líneas a mano.
@@ -382,6 +404,7 @@ model SolicitudCambio {
   pedidoId             String?
   categoriasActuales   String[]
   categoriasPropuestas String[]
+  planPropuesto        Plan? // solo CAMBIO_PLAN
   motivo               String?
   estado               EstadoSolicitud @default(PENDIENTE)
   motivoRechazo        String?
@@ -396,6 +419,36 @@ model SolicitudCambio {
   @@index([estado, createdAt])
   @@index([solicitanteId])
   @@map("solicitudes_cambio")
+}
+
+// Fotos de un pedido (Tanda Q). Las sube el cliente dueño, una por request,
+// hasta 5 por pedido. Cloudinary tipo `upload` (público) con public_id
+// aleatorio bajo michamba/pedidos/{pedidoId}/; la URL no se guarda, se arma con
+// publicId y version. El cascade borra las filas pero NO los archivos: la
+// limpieza tiene que borrar en Cloudinary antes (por publicId o por prefijo).
+// moderadaPorId sin FK, como revisadoPorId.
+model Foto {
+  id               String     @id @default(cuid())
+  pedidoId         String
+  subidaPorId      String
+  publicId         String     @unique
+  version          Int
+  formato          String
+  bytes            Int
+  ancho            Int
+  alto             Int
+  estado           EstadoFoto @default(VISIBLE)
+  motivoModeracion String?
+  moderadaPorId    String?
+  moderadaEn       DateTime?
+  createdAt        DateTime   @default(now())
+
+  pedido    Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  subidaPor Usuario @relation(fields: [subidaPorId], references: [id], onDelete: Cascade)
+
+  @@index([pedidoId, estado])
+  @@index([estado, createdAt])
+  @@map("fotos")
 }
 
 // Registro de auditoría (Tanda I). Append-only: un trigger en la base rechaza
