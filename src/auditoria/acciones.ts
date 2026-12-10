@@ -23,6 +23,8 @@ export const ACCIONES_AUDITORIA = [
   'PROPUESTA_ACEPTADA',
   // Reseñas
   'RESENA_CREADA',
+  'RESENA_OCULTADA', // Tanda Q
+  'RESENA_MOSTRADA', // Tanda Q
   // Solicitudes de cambio
   'SOLICITUD_CREADA',
   'SOLICITUD_CANCELADA',

@@ -230,6 +230,7 @@ describe('CalificacionesService.deCliente', () => {
     expect(prisma.calificacion.aggregate.mock.calls[0][0].where).toEqual({
       clienteId: 'cli1',
       direccion: 'ESPECIALISTA_A_CLIENTE',
+      ocultaEn: null, // Tanda Q
     });
     expect(r).toMatchObject({ clienteId: 'cli1', promedio: 3.7, cantidad: 3 });
   });

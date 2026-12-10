@@ -333,6 +333,7 @@ describe('UsersService.getEspecialistaPerfil: calificaciones', () => {
     const where = {
       especialistaId: 'esp1',
       direccion: 'CLIENTE_A_ESPECIALISTA',
+      ocultaEn: null, // Tanda Q
     };
     expect(prisma.calificacion.findMany.mock.calls[0][0].where).toEqual(where);
     expect(prisma.calificacion.count.mock.calls[0][0].where).toEqual({

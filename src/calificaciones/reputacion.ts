@@ -29,6 +29,7 @@ export async function reputacionDeEspecialistas(
     where: {
       especialistaId: { in: unicos },
       direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+      ocultaEn: null, // Tanda Q: una reseña oculta no cuenta
     },
     _avg: { puntuacion: true },
     _count: { _all: true },
@@ -56,6 +57,7 @@ export async function reputacionDeClientes(
     where: {
       clienteId: { in: unicos },
       direccion: DireccionCalificacion.ESPECIALISTA_A_CLIENTE,
+      ocultaEn: null, // Tanda Q: una reseña oculta no cuenta
     },
     _avg: { puntuacion: true },
     _count: { _all: true },

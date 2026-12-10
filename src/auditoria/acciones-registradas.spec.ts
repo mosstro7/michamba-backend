@@ -22,6 +22,7 @@ import * as bcrypt from 'bcrypt';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AdminService } from '../admin/admin.service';
 import { AdminPedidosService } from '../admin/admin-pedidos.service';
+import { AdminCalificacionesService } from '../admin/admin-calificaciones.service';
 import { AuthService } from '../auth/auth.service';
 import { CalificacionesService } from '../calificaciones/calificaciones.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
@@ -261,7 +262,10 @@ const escenarios: [string, () => Promise<unknown>][] = [
     () =>
       new OrdersService(
         prismaFalso({
-          'pedido.findUnique': { clienteId: 'cli1', estado: EstadoPedido.ABIERTO },
+          'pedido.findUnique': {
+            clienteId: 'cli1',
+            estado: EstadoPedido.ABIERTO,
+          },
           'propuesta.count': 0,
           'pedido.findUniqueOrThrow': {
             titulo: 'Mesa',
@@ -285,7 +289,10 @@ const escenarios: [string, () => Promise<unknown>][] = [
           'usuario.findUnique': { rol: Rol.CLIENTE, activo: true },
           'notificacion.create': { id: 'not1' },
         }),
-        { ...realtimeFalso, emitToUser: jest.fn() } as unknown as RealtimeService,
+        {
+          ...realtimeFalso,
+          emitToUser: jest.fn(),
+        } as unknown as RealtimeService,
       ).enviarAviso('adm1', 'cli1', 'Aviso privado del admin'),
   ],
   [
@@ -659,9 +666,65 @@ const escenarios: [string, () => Promise<unknown>][] = [
             usuarioId: 'esp1',
             plan: Plan.PREMIUM,
           },
+          'solicitudCambio.updateManyAndReturn': [{ id: 'sol2' }],
         }),
         realtimeFalso,
       ).updatePlan('adm1', 'esp1', Plan.PREMIUM),
+  ],
+  [
+    'aprobar solicitud de plan (Tanda Q)',
+    () => {
+      const vista = {
+        ...SOLICITUD_VISTA,
+        tipo: TipoSolicitud.CAMBIO_PLAN,
+        solicitanteId: 'esp1',
+        pedidoId: null,
+        pedido: null,
+        categoriasActuales: [],
+        categoriasPropuestas: [],
+        planPropuesto: Plan.PREMIUM,
+      };
+      return new SolicitudesService(
+        prismaFalso({
+          'solicitudCambio.findUnique': vista,
+          'solicitudCambio.updateMany': { count: 1 },
+          'perfilEspecialista.findUnique': null,
+          'perfilEspecialista.upsert': {
+            usuarioId: 'esp1',
+            plan: Plan.PREMIUM,
+          },
+          'solicitudCambio.findUniqueOrThrow': vista,
+          'categoria.findMany': [],
+        }),
+        notifications,
+      ).aprobar('adm1', 'sol3');
+    },
+  ],
+  [
+    'ocultar y mostrar una reseña (Tanda Q)',
+    async () => {
+      const s = new AdminCalificacionesService(
+        prismaFalso({
+          'calificacion.updateManyAndReturn': [
+            {
+              pedidoId: 'ped1',
+              propuestaId: 'prop1',
+              direccion: 'CLIENTE_A_ESPECIALISTA',
+              clienteId: 'cli1',
+              especialistaId: 'esp1',
+            },
+          ],
+          'calificacion.findUniqueOrThrow': {
+            id: 'cal1',
+            ocultaEn: null,
+            pedido: { id: 'ped1', titulo: 'Mesa' },
+          },
+        }),
+        notifications,
+      );
+      await s.ocultar('adm1', 'cal1', 'Reseña con insultos');
+      await s.mostrar('adm1', 'cal1');
+    },
   ],
   [
     'desactivar y reactivar',
@@ -737,6 +800,7 @@ describe('Auditoría: todas las acciones', () => {
       'Mesa nueva de roble',
       'Baja por moderación',
       'Aviso privado del admin',
+      'Reseña con insultos',
       'secreto/x',
       'dni-ana.pdf',
       'https://firmada',

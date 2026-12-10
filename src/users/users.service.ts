@@ -311,9 +311,11 @@ export class UsersService {
 
     // Solo las reseñas cliente→especialista: las que escribe el especialista
     // sobre clientes nunca se muestran acá (el endpoint es público).
+    // Tanda Q: las ocultas por el admin no se listan ni cuentan.
     const where = {
       especialistaId: id,
       direccion: DireccionCalificacion.CLIENTE_A_ESPECIALISTA,
+      ocultaEn: null,
     };
     const [calificaciones, agregado, totalTrabajosFinalizados] =
       await Promise.all([
