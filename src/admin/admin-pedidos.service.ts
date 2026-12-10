@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  EstadoFoto,
   EstadoPedido,
   EstadoPropuesta,
   Prisma,
@@ -39,7 +40,12 @@ const PEDIDO_ADMIN_SELECT = {
       activo: true,
     },
   },
-  _count: { select: { propuestas: true } },
+  _count: {
+    select: {
+      propuestas: true,
+      fotos: { where: { estado: EstadoFoto.VISIBLE } }, // Tanda Q
+    },
+  },
 } satisfies Prisma.PedidoSelect;
 
 const pedidoNoAbierto = () =>
@@ -118,6 +124,7 @@ export class AdminPedidosService {
           total: _count.propuestas,
           pendientes: pendientesPorPedido.get(p.id) ?? 0,
         },
+        cantidadFotos: _count.fotos,
       })),
       nextCursor: hasMore ? pagina[pagina.length - 1].id : null,
     };

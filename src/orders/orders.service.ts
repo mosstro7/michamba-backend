@@ -8,6 +8,7 @@ import {
 import {
   DesenlaceTrabajo,
   DireccionCalificacion,
+  EstadoFoto,
   EstadoPedido,
   EstadoPropuesta,
   EstadoSolicitud,
@@ -38,6 +39,7 @@ import { registroAuditoria } from '../auditoria/auditoria';
 import { cancelarPedidoAbierto } from './cierre-pedido';
 import { bloquearPedidoAbierto } from './bloqueo-pedido';
 import { UpdateOrderDto } from './dto/update-order.dto';
+import { FOTOS_VISIBLES, miniatura, vistaFoto } from '../fotos/fotos-vista';
 
 // Tanda P (decisión 5a). El rubro va por solicitud de cambio (H2).
 const CAMPOS_EDITABLES = [
@@ -167,12 +169,19 @@ export class OrdersService {
       include: {
         categoria: { select: { id: true, nombre: true } },
         cliente: { select: USUARIO_PUBLICO_SELECT },
-        _count: { select: { propuestas: true } },
+        _count: {
+          select: {
+            propuestas: true,
+            fotos: { where: { estado: EstadoFoto.VISIBLE } },
+          },
+        },
         propuestas: {
           where: { especialistaId },
           select: { id: true },
           take: 1,
         },
+        // Tanda Q: solo la portada (la primera VISIBLE), no todas.
+        fotos: { ...FOTOS_VISIBLES, take: 1 },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -187,8 +196,12 @@ export class OrdersService {
       alcance,
       oficios,
       sinOficios,
-      pedidos: pedidos.map(({ propuestas, ...pedido }) => ({
+      pedidos: pedidos.map(({ propuestas, fotos, _count, ...pedido }) => ({
         ...pedido,
+        // _count conserva solo propuestas, como antes de la Tanda Q.
+        _count: { propuestas: _count.propuestas },
+        fotoPortada: fotos[0] ? miniatura(fotos[0]) : null,
+        cantidadFotos: _count.fotos,
         cliente: {
           ...pedido.cliente,
           calificacion:
@@ -243,6 +256,7 @@ export class OrdersService {
           },
           orderBy: { createdAt: 'asc' },
         },
+        fotos: FOTOS_VISIBLES, // Tanda Q
       },
     });
     if (!pedido) throw new NotFoundException('Pedido no encontrado');
@@ -265,9 +279,10 @@ export class OrdersService {
     ]);
     // Decisión 7a (Tanda P): el motivo de la cancelación o de la baja no le
     // llega al especialista; ve el estado y canceladoPor.
-    const { motivoCancelacion, ...sinMotivo } = pedido;
+    const { motivoCancelacion, fotos, ...sinMotivo } = pedido;
     const respuesta = {
       ...(esEspecialista ? sinMotivo : { ...sinMotivo, motivoCancelacion }),
+      fotos: fotos.map(vistaFoto),
       ...(repClientes && {
         cliente: {
           ...pedido.cliente,

@@ -1,5 +1,25 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Rol } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -12,22 +32,24 @@ import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FeedOrdersDto } from './dto/feed-orders.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { OrdersService } from './orders.service';
+import { FotosService } from '../fotos/fotos.service';
+import { FOTO_PEDIDO_MAX_BYTES } from '../fotos/fotos-vista';
 
 @ApiTags('Orders')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly fotosService: FotosService,
+  ) {}
 
   @Post()
   @UseGuards(RolesGuard)
   @Roles(Rol.CLIENTE)
   @ApiOperation({ summary: 'Crear pedido (solo CLIENTE)' })
-  create(
-    @Body() dto: CreateOrderDto,
-    @CurrentUser() user: { id: string },
-  ) {
+  create(@Body() dto: CreateOrderDto, @CurrentUser() user: { id: string }) {
     return this.ordersService.create(dto, user.id);
   }
 
@@ -85,7 +107,9 @@ export class OrdersController {
   @Patch(':id/finalizar')
   @UseGuards(RolesGuard)
   @Roles(Rol.CLIENTE)
-  @ApiOperation({ summary: 'Finalizar pedido y dejar calificación (solo CLIENTE dueño)' })
+  @ApiOperation({
+    summary: 'Finalizar pedido y dejar calificación (solo CLIENTE dueño)',
+  })
   finalizar(
     @Param('id') id: string,
     @Body() dto: FinalizeOrderDto,
@@ -105,5 +129,49 @@ export class OrdersController {
     @CurrentUser() user: { id: string; rol: Rol },
   ) {
     return this.ordersService.cancel(id, user.id, user.rol, dto.motivo);
+  }
+
+  @Post(':id/fotos')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @UseInterceptors(
+    FileInterceptor('archivo', {
+      storage: memoryStorage(),
+      limits: { fileSize: FOTO_PEDIDO_MAX_BYTES, files: 1 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { archivo: { type: 'string', format: 'binary' } },
+      required: ['archivo'],
+    },
+  })
+  @ApiOperation({
+    summary:
+      'Tanda Q: subir UNA foto a un pedido (jpg, png o webp, máx. 5 MB; hasta 5 por pedido). Solo CLIENTE dueño, pedido ABIERTO y sin propuestas PENDIENTE. Se guarda achicada a 1600 px y sin EXIF. 409 FOTOS_LIMITE, PEDIDO_CON_PROPUESTAS o PEDIDO_NO_ABIERTO; 400 formato; 413 tamaño',
+  })
+  subirFoto(
+    @Param('id') id: string,
+    @UploadedFile() archivo: Express.Multer.File | undefined,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.fotosService.subir(id, user.id, archivo);
+  }
+
+  @Delete(':id/fotos/:fotoId')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @ApiOperation({
+    summary:
+      'Tanda Q: borrar una foto del pedido (misma regla que editar: ABIERTO y sin propuestas PENDIENTE). Borra el archivo de Cloudinary',
+  })
+  borrarFoto(
+    @Param('id') id: string,
+    @Param('fotoId') fotoId: string,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.fotosService.borrar(id, fotoId, user.id);
   }
 }

@@ -22,6 +22,28 @@ export type DestroyOptions = {
   invalidate?: boolean;
 };
 
+/**
+ * URL pública de una imagen `upload`, con f_auto,q_auto y la versión en la
+ * ruta. Con `ancho`, una variante achicada (c_limit: nunca agranda). Función
+ * suelta para armar URLs sin inyectar el servicio; usa la configuración
+ * global del SDK, que fija el constructor de CloudinaryService al arrancar.
+ */
+export function urlImagenPublica(
+  publicId: string,
+  version: number,
+  ancho?: number,
+): string {
+  return cloudinary.url(publicId, {
+    secure: true,
+    version,
+    type: 'upload',
+    resource_type: 'image',
+    fetch_format: 'auto',
+    quality: 'auto',
+    ...(ancho && { width: ancho, crop: 'limit' }),
+  });
+}
+
 @Injectable()
 export class CloudinaryService {
   private readonly logger = new Logger(CloudinaryService.name);
@@ -87,15 +109,8 @@ export class CloudinaryService {
    * URL pública de una imagen `upload`, con f_auto,q_auto y la versión en la ruta
    * (así una foto reemplazada no queda cacheada en el navegador ni en el Service Worker).
    */
-  urlImagen(publicId: string, version: number): string {
-    return cloudinary.url(publicId, {
-      secure: true,
-      version,
-      type: 'upload',
-      resource_type: 'image',
-      fetch_format: 'auto',
-      quality: 'auto',
-    });
+  urlImagen(publicId: string, version: number, ancho?: number): string {
+    return urlImagenPublica(publicId, version, ancho);
   }
 
   /**
