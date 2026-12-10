@@ -8,7 +8,8 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { BARRIO_MAX, DESCRIPCION_MAX, Recortar, TITULO_MAX } from './limites';
+import { Recortar } from '../../common/textos';
+import { BARRIO_MAX, DESCRIPCION_MAX, TITULO_MAX } from './limites';
 
 /** Los textos se validan si vienen, aunque sea null (null no se acepta). */
 const enviado = (o: object, valor: unknown) => valor !== undefined;

@@ -7,7 +7,8 @@ import {
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BARRIO_MAX, DESCRIPCION_MAX, Recortar, TITULO_MAX } from './limites';
+import { Recortar } from '../../common/textos';
+import { BARRIO_MAX, DESCRIPCION_MAX, TITULO_MAX } from './limites';
 
 export class CreateOrderDto {
   @ApiProperty({ maxLength: TITULO_MAX })

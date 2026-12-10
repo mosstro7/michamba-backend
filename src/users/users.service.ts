@@ -158,6 +158,8 @@ export class UsersService {
 
   async updateMe(userId: string, rol: Rol, dto: UpdateMeDto) {
     const {
+      nombre,
+      apellido,
       telefono,
       barrio,
       descripcion,
@@ -217,10 +219,17 @@ export class UsersService {
         }
       }
 
-      if (telefono !== undefined || barrio !== undefined) {
+      if (
+        nombre !== undefined ||
+        apellido !== undefined ||
+        telefono !== undefined ||
+        barrio !== undefined
+      ) {
         await tx.usuario.update({
           where: { id: userId },
           data: {
+            ...(nombre !== undefined && { nombre }),
+            ...(apellido !== undefined && { apellido }),
             ...(telefono !== undefined && { telefono }),
             ...(barrio !== undefined && { barrio }),
           },

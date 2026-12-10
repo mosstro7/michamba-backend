@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
-import { Recortar } from '../../orders/dto/limites';
+import { Recortar } from '../../common/textos';
 
 export const AVISO_MAX = 1000;
 

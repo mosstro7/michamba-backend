@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
-import { MOTIVO_CANCELACION_MAX, Recortar } from './limites';
+import { Recortar } from '../../common/textos';
+import { MOTIVO_CANCELACION_MAX } from './limites';
 
 // Decisión 3a (Tanda P): opcional para un pedido ABIERTO; el servicio lo
 // exige (no vacío) para uno EN_PROGRESO.

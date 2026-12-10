@@ -41,7 +41,7 @@ export class AuthService {
       const user = await tx.usuario.create({
         data: {
           nombre: dto.nombre,
-          apellido: dto.apellido ?? '',
+          apellido: dto.apellido,
           email: dto.email,
           passwordHash,
           rol: dto.rol,
