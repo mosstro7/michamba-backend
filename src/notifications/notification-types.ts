@@ -20,6 +20,7 @@ export const TIPOS_NOTIFICACION = [
   'AVISO_ADMIN',
   'RESENA_OCULTADA', // Tanda Q: solo al autor de la reseña
   'FOTO_QUITADA', // Tanda Q: al cliente cuando el admin quita una foto
+  'MENSAJE_NUEVO', // Tanda M: una sola no leída por chat y destinatario
 ] as const;
 
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];

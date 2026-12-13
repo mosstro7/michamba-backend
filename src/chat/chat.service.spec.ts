@@ -1,5 +1,6 @@
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { ChatService, chatCerrado } from './chat.service';
 
 const CHAT = {
@@ -24,10 +25,15 @@ const crear = (terminadas: unknown[]) => {
       findFirst: jest.fn().mockResolvedValue({ id: 'prop2' }),
       findMany: jest.fn().mockResolvedValue(terminadas),
     },
+    // Tanda M: getChat marca leído; acá no hay nada que marcar.
+    $transaction: jest.fn().mockResolvedValue([{ count: 0 }, { count: 0 }]),
+    mensaje: { updateMany: jest.fn() },
+    notificacion: { updateMany: jest.fn() },
   };
   const service = new ChatService(
     prisma as unknown as PrismaService,
     {} as NotificationsService,
+    new RealtimeService(),
   );
   return { prisma, service };
 };
@@ -131,6 +137,7 @@ describe('chatCerrado (Tanda P)', () => {
     const service = new ChatService(
       prisma as unknown as PrismaService,
       {} as NotificationsService,
+      new RealtimeService(),
     );
 
     await expect(service.isChatClosed('chat1')).resolves.toBe(true);

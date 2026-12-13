@@ -106,7 +106,20 @@ export class ChatGateway
     if (!canAccess) throw new WsException('No tenés acceso a este chat');
 
     await client.join(data.chatId);
+    // Tanda M: entrar al chat es leerlo.
+    await this.chatService.marcarLeidoSinFallar(data.chatId, userId);
     return { joined: data.chatId };
+  }
+
+  // Tanda M: al salir de la pantalla del chat sin cortar el socket, dejar la
+  // sala; si no, los mensajes siguientes se guardan como leídos y no notifican.
+  @SubscribeMessage('leave_chat')
+  async handleLeaveChat(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { chatId: string },
+  ) {
+    await client.leave(data.chatId);
+    return { left: data.chatId };
   }
 
   @SubscribeMessage('send_message')

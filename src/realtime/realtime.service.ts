@@ -25,6 +25,17 @@ export class RealtimeService {
   }
 
   /**
+   * Tanda M: true si alguno de los sockets del usuario está en la sala
+   * (por ejemplo la de un chat, a la que se entra con join_chat). Sin server,
+   * false. Con una sola instancia del backend, fetchSockets es local.
+   */
+  async usuarioEnSala(userId: string, room: string): Promise<boolean> {
+    if (!this.server) return false;
+    const sockets = await this.server.in(room).fetchSockets();
+    return sockets.some((s) => s.data?.userId === userId);
+  }
+
+  /**
    * Corta todos los sockets del usuario (Tanda I: al desactivarlo). Con
    * close = true se cierra la conexión subyacente; el cliente recibe
    * "io server disconnect" y, si intenta reconectar, el middleware del

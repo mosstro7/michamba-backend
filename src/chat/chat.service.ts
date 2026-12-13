@@ -1,6 +1,7 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -13,6 +14,7 @@ import {
 import { direccionDe } from '../calificaciones/calificaciones.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import {
   aplanarEspecialista,
@@ -62,11 +64,37 @@ const MENSAJE_SELECT = {
   remitente: { select: USUARIO_PUBLICO_SELECT },
 } satisfies Prisma.MensajeSelect;
 
+/**
+ * Tanda M: evento a la sala user:<id> para actualizar la tarjeta de un chat
+ * sin recargar. Se emite al guardarse un mensaje (a los dos participantes,
+ * cada uno con su propio conteo) y cuando un usuario marca leído un chat
+ * (solo a él, con mensajesNoLeidos 0, para limpiar sus otras pestañas).
+ */
+export const CHAT_ACTUALIZADO_EVENT = 'chat:actualizado';
+
+const ULTIMO_MENSAJE_SELECT = {
+  contenido: true,
+  createdAt: true,
+  remitenteId: true,
+} satisfies Prisma.MensajeSelect;
+
+export interface ChatActualizadoPayload {
+  chatId: string;
+  pedidoId: string;
+  ultimoMensaje: { contenido: string; createdAt: Date; remitenteId: string } | null;
+  mensajesNoLeidos: number;
+  /** Notificaciones MENSAJE_NUEVO que este evento marcó leídas (0 al recibir un mensaje). */
+  notificacionesLeidas: number;
+}
+
 @Injectable()
 export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async createChat(dto: CreateChatDto, clienteId: string) {
@@ -150,6 +178,7 @@ export class ChatService {
   async getChat(chatId: string, userId: string) {
     const chat = await this.findChatWithParticipants(chatId);
     this.assertAccess(chat, userId);
+    await this.marcarLeidoSinFallar(chatId, userId);
 
     const [chatData, propuesta, resena] = await Promise.all([
       this.prisma.chat.findUnique({
@@ -239,6 +268,7 @@ export class ChatService {
   async getMessages(chatId: string, userId: string) {
     const chat = await this.findChatWithParticipants(chatId);
     this.assertAccess(chat, userId);
+    await this.marcarLeidoSinFallar(chatId, userId);
 
     return this.prisma.mensaje.findMany({
       where: { chatId },
@@ -265,11 +295,160 @@ export class ChatService {
     return chatCerrado(propuesta, chat.pedido.estado);
   }
 
+  /**
+   * Guarda un mensaje y avisa (Tanda M). Mensaje.leido es "lo leyó el
+   * destinatario": si el destinatario tiene el chat abierto (está en la sala),
+   * el mensaje se guarda ya leído y no se notifica. Los avisos nunca rompen el
+   * envío: si fallan, se loguea y el mensaje se devuelve igual.
+   */
   async saveMessage(chatId: string, senderId: string, content: string) {
-    return this.prisma.mensaje.create({
-      data: { chatId, remitenteId: senderId, contenido: content },
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: {
+        id: true,
+        pedidoId: true,
+        clienteId: true,
+        especialistaId: true,
+        pedido: { select: { titulo: true } },
+      },
+    });
+    if (!chat) throw new NotFoundException('Chat no encontrado');
+    const destinatarioId =
+      chat.clienteId === senderId ? chat.especialistaId : chat.clienteId;
+
+    let enSala = false;
+    try {
+      enSala = await this.realtime.usuarioEnSala(destinatarioId, chatId);
+    } catch (e) {
+      this.logger.error(`No se pudo ver la sala ${chatId}: ${(e as Error).message}`);
+    }
+
+    const mensaje = await this.prisma.mensaje.create({
+      data: { chatId, remitenteId: senderId, contenido: content, leido: enSala },
       select: { chatId: true, ...MENSAJE_SELECT },
     });
+
+    try {
+      await this.avisarMensaje(chat, mensaje, destinatarioId, enSala);
+    } catch (e) {
+      this.logger.error(
+        `No se pudo avisar el mensaje ${mensaje.id}: ${(e as Error).message}`,
+        (e as Error).stack,
+      );
+    }
+    return mensaje;
+  }
+
+  private async avisarMensaje(
+    chat: { id: string; pedidoId: string; pedido: { titulo: string } },
+    mensaje: {
+      contenido: string;
+      createdAt: Date;
+      remitenteId: string;
+      remitente: { nombre: string; apellido: string | null };
+    },
+    destinatarioId: string,
+    enSala: boolean,
+  ) {
+    const ultimoMensaje = {
+      contenido: mensaje.contenido,
+      createdAt: mensaje.createdAt,
+      remitenteId: mensaje.remitenteId,
+    };
+    for (const usuarioId of [destinatarioId, mensaje.remitenteId]) {
+      const payload: ChatActualizadoPayload = {
+        chatId: chat.id,
+        pedidoId: chat.pedidoId,
+        ultimoMensaje,
+        mensajesNoLeidos: await this.countUnread(chat.id, usuarioId),
+        notificacionesLeidas: 0,
+      };
+      this.realtime.emitToUser(usuarioId, CHAT_ACTUALIZADO_EVENT, payload);
+    }
+
+    if (enSala) return;
+    // Una sola MENSAJE_NUEVO no leída por chat y destinatario: si ya hay una,
+    // no se crea otra ni se reemite (así la campana no cuenta de más).
+    const pendiente = await this.prisma.notificacion.findFirst({
+      where: {
+        usuarioId: destinatarioId,
+        chatId: chat.id,
+        tipo: 'MENSAJE_NUEVO',
+        leido: false,
+      },
+      select: { id: true },
+    });
+    if (pendiente) return;
+
+    const nombre = [mensaje.remitente.nombre, mensaje.remitente.apellido]
+      .filter(Boolean)
+      .join(' ');
+    await this.notifications.notify(
+      destinatarioId,
+      {
+        tipo: 'MENSAJE_NUEVO',
+        contenido: `Nuevo mensaje de ${nombre} en «${chat.pedido.titulo}».`,
+        pedidoId: chat.pedidoId,
+        chatId: chat.id,
+      },
+      mensaje.remitenteId,
+    );
+  }
+
+  /**
+   * Tanda M: el usuario leyó el chat. Marca leídos los mensajes que le
+   * mandaron y sus MENSAJE_NUEVO de ese chat. Si cambió algo, emite
+   * chat:actualizado con mensajesNoLeidos 0 a todos sus sockets.
+   * El llamador ya validó que es participante.
+   */
+  async marcarLeido(chatId: string, userId: string) {
+    const [mensajes, notificaciones] = await this.prisma.$transaction([
+      this.prisma.mensaje.updateMany({
+        where: { chatId, leido: false, remitenteId: { not: userId } },
+        data: { leido: true },
+      }),
+      this.prisma.notificacion.updateMany({
+        where: { usuarioId: userId, chatId, tipo: 'MENSAJE_NUEVO', leido: false },
+        data: { leido: true },
+      }),
+    ]);
+    if (mensajes.count === 0 && notificaciones.count === 0) return;
+
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: {
+        pedidoId: true,
+        mensajes: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: ULTIMO_MENSAJE_SELECT,
+        },
+      },
+    });
+    if (!chat) return;
+    const payload: ChatActualizadoPayload = {
+      chatId,
+      pedidoId: chat.pedidoId,
+      ultimoMensaje: chat.mensajes[0] ?? null,
+      mensajesNoLeidos: 0,
+      notificacionesLeidas: notificaciones.count,
+    };
+    this.realtime.emitToUser(userId, CHAT_ACTUALIZADO_EVENT, payload);
+  }
+
+  /** Para lecturas (GET y join_chat): si marcar falla, la lectura sigue. */
+  async marcarLeidoSinFallar(chatId: string, userId: string) {
+    try {
+      await this.marcarLeido(chatId, userId);
+    } catch (e) {
+      this.logger.error(
+        `No se pudo marcar leído el chat ${chatId}: ${(e as Error).message}`,
+      );
+    }
+  }
+
+  private async countUnread(chatId: string, userId: string) {
+    return (await this.countUnreadByChat([chatId], userId)).get(chatId) ?? 0;
   }
 
   async getChatsByOrder(orderId: string, userId: string) {
