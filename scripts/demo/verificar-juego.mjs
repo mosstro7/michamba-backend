@@ -15,12 +15,31 @@ import {
   passwordDelJuego,
 } from './comun.mjs';
 import {
+  ACTO_1,
+  ESPECIALISTAS_HISTORICO,
+  HISTORICO_PRECIOS,
   PEDIDOS_ESCENOGRAFIA,
   PERSONAJES_JUEGO,
   PROPUESTAS_MARTIN,
   PEDIDOS_DEMO,
 } from './datos.mjs';
 import { claveCredencial, configDe } from './plan.mjs';
+
+const pesos = (n) => (n == null ? '—' : `$${n.toLocaleString('es-AR')}`);
+
+/** GET /orders/estimacion de un rubro y tipo (como CLIENTE o ADMIN). */
+async function estimacion(api, actor, categoria, tipoTrabajo) {
+  const cats = await api.pedir('GET', '/categories');
+  const cat = cats.find((c) => c.nombre === categoria);
+  if (!cat) throw new Error(`No está la categoría ${categoria}`);
+  return api.como(
+    actor,
+    'GET',
+    `/orders/estimacion?categoriaId=${cat.id}&tipoTrabajo=${encodeURIComponent(tipoTrabajo)}`,
+  );
+}
+const rango = (e) =>
+  `${e.nivel ?? 'null'} ${pesos(e.desde)} a ${pesos(e.hasta)}, mediana ${pesos(e.mediana)}, ${e.muestras} ofertas`;
 
 const DEFENSA = new Date('2026-12-21T23:59:59-03:00');
 const lista = (x) =>
@@ -65,6 +84,41 @@ async function verificarEscenografia(api, salida) {
     'reporte pendiente de la escenografía',
     rep && rep.revisado === false,
   );
+
+  console.log('\nHistórico de precios:');
+  const usuarios = lista(await api.como('admin', 'GET', '/admin/usuarios'));
+  for (const actor of Object.keys(ESPECIALISTAS_HISTORICO)) {
+    const u = usuarios.find((x) => x.id === salida.cuentas[actor]?.id);
+    chequear(`${actor} PREMIUM`, u?.plan === 'PREMIUM', u?.plan);
+  }
+  let finalizados = 0;
+  for (const h of HISTORICO_PRECIOS) {
+    const p = await api.como('admin', 'GET', `/orders/${c[`pedido.${h.clave}`]}`);
+    if (
+      p.estado === 'FINALIZADO' &&
+      p.tipoTrabajo === h.tipoTrabajo &&
+      lista(p.propuestas).length === h.ofertas.length
+    )
+      finalizados++;
+  }
+  chequear(
+    `${HISTORICO_PRECIOS.length} pedidos FINALIZADOS con su tipo y 2 ofertas`,
+    finalizados === HISTORICO_PRECIOS.length,
+    `${finalizados}`,
+  );
+  const tipos = [
+    ...new Map(
+      [...HISTORICO_PRECIOS, ACTO_1].map((h) => [h.tipoTrabajo, h]),
+    ).values(),
+  ];
+  for (const t of tipos) {
+    const e = await estimacion(api, 'admin', t.categoria, t.tipoTrabajo);
+    chequear(
+      `estimación por TIPO de "${t.tipoTrabajo}" (${t.categoria})`,
+      e.nivel === 'TIPO' && e.muestras >= 8,
+      rango(e),
+    );
+  }
 }
 
 async function verificarJuego(api, juego, salida, esc) {
@@ -198,6 +252,35 @@ async function verificarJuego(api, juego, salida, esc) {
       );
     }
   }
+
+  console.log('\nRango de precio (Tanda S2):');
+  for (const d of PEDIDOS_DEMO) {
+    const e = await estimacion(api, 'natali', d.categoria, d.tipoTrabajo);
+    chequear(
+      `${d.clave} "${d.tipoTrabajo}": nivel TIPO y la oferta de ${d.propuesta.esp} (${pesos(d.propuesta.precio)}) adentro`,
+      e.nivel === 'TIPO' &&
+        d.propuesta.precio >= e.desde &&
+        d.propuesta.precio <= e.hasta,
+      rango(e),
+    );
+  }
+  const e1 = await estimacion(api, 'natali', ACTO_1.categoria, ACTO_1.tipoTrabajo);
+  chequear(
+    `acto 1 "${ACTO_1.tipoTrabajo}": nivel TIPO`,
+    e1.nivel === 'TIPO',
+    rango(e1),
+  );
+  const d2Natali = await api.como('natali', 'GET', `/orders/${c['pedido.D2']}`);
+  chequear(
+    'D2: Natalí (dueña) recibe la estimación por TIPO',
+    d2Natali.estimacion?.nivel === 'TIPO',
+    d2Natali.estimacion ? rango(d2Natali.estimacion) : 'sin estimacion',
+  );
+  const d2Ramiro = await api.como('ramiro', 'GET', `/orders/${c['pedido.D2']}`);
+  chequear(
+    'D2: el especialista (Ramiro) no recibe estimacion',
+    !('estimacion' in d2Ramiro),
+  );
 
   console.log('\nFeed (D6):');
   const feedA = await api.como('alberto', 'GET', '/orders/feed');
