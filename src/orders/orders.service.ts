@@ -40,12 +40,14 @@ import { cancelarPedidoAbierto } from './cierre-pedido';
 import { bloquearPedidoAbierto } from './bloqueo-pedido';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { FOTOS_VISIBLES, miniatura, vistaFoto } from '../fotos/fotos-vista';
+import { estimarPrecio } from './estimacion';
 
 // Tanda P (decisión 5a). El rubro va por solicitud de cambio (H2).
 const CAMPOS_EDITABLES = [
   'titulo',
   'descripcion',
   'barrio',
+  'tipoTrabajo', // Tanda S2
   'costoAproximado',
 ] as const;
 
@@ -77,6 +79,7 @@ export class OrdersService {
           titulo: dto.titulo,
           descripcion: dto.descripcion,
           barrio: dto.barrio,
+          tipoTrabajo: dto.tipoTrabajo ?? null,
           costoAproximado: dto.costoAproximado,
         },
         include: {
@@ -93,6 +96,19 @@ export class OrdersService {
       });
       return pedido;
     });
+  }
+
+  /**
+   * Tanda S2: GET /orders/estimacion (CLIENTE y ADMIN). Rango de precio con
+   * ofertas reales del mismo tipo o rubro; criterio en ./estimacion.ts.
+   */
+  async estimacion(categoriaId: string, tipoTrabajo?: string) {
+    const categoria = await this.prisma.categoria.findUnique({
+      where: { id: categoriaId },
+      select: { id: true },
+    });
+    if (!categoria) throw new BadRequestException('Categoría no encontrada');
+    return estimarPrecio(this.prisma, categoriaId, tipoTrabajo);
   }
 
   // Los pedidos de un cliente desactivado no se listan (Tanda I, opción a):
@@ -301,7 +317,16 @@ export class OrdersService {
         },
       })),
     };
-    if (rol !== Rol.CLIENTE) return respuesta;
+    if (esEspecialista) return respuesta;
+
+    // Tanda S2: el rango estimado, solo para el cliente dueño y el admin (al
+    // especialista no, para no anclar su precio). Al vuelo: es una consulta.
+    const estimacion = await estimarPrecio(
+      this.prisma,
+      pedido.categoriaId,
+      pedido.tipoTrabajo,
+    );
+    if (rol !== Rol.CLIENTE) return { ...respuesta, estimacion };
 
     // Solo para el dueño: su solicitud de cambio de rubro pendiente, o null.
     const pendiente = await this.prisma.solicitudCambio.findFirst({
@@ -315,7 +340,7 @@ export class OrdersService {
     const [solicitudPendiente = null] = pendiente
       ? await conNombresDeCategorias(this.prisma, [pendiente])
       : [];
-    return { ...respuesta, solicitudPendiente };
+    return { ...respuesta, estimacion, solicitudPendiente };
   }
 
   async finalizar(id: string, clienteId: string, dto: FinalizeOrderDto) {
@@ -623,6 +648,7 @@ export class OrdersService {
           titulo: true,
           descripcion: true,
           barrio: true,
+          tipoTrabajo: true,
           costoAproximado: true,
         },
       });

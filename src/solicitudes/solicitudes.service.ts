@@ -410,9 +410,13 @@ export class SolicitudesService {
       if (solicitud.tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO) {
         // Escritura condicional: si el pedido dejó de estar ABIERTO, no se toca.
         // Decisión 9: las propuestas existentes no se tocan ni se avisa.
+        // Tanda S2: el tipo de trabajo era un chip del rubro viejo: se borra.
         const pedido = await tx.pedido.updateMany({
           where: { id: solicitud.pedidoId!, estado: EstadoPedido.ABIERTO },
-          data: { categoriaId: solicitud.categoriasPropuestas[0] },
+          data: {
+            categoriaId: solicitud.categoriasPropuestas[0],
+            tipoTrabajo: null,
+          },
         });
         if (pedido.count === 0) {
           throw new ConflictException({

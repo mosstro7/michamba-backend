@@ -12,6 +12,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { NOTIFICATION_NEW_EVENT } from '../notifications/notifications.service';
 import { TipoNotificacion } from '../notifications/notification-types';
 import { aplicarPlan, cancelarSolicitudPlanPendiente } from './plan';
+import { OFICIOS_SELECT } from '../users/usuario-publico';
 
 @Injectable()
 export class AdminService {
@@ -20,6 +21,15 @@ export class AdminService {
     private readonly realtime: RealtimeService,
   ) {}
 
+  /**
+   * Tanda S2: además, por fila, `oficios` ([{ id, nombre }], solo
+   * especialistas; [] para el resto) y `ultimaActividad`: el último registro
+   * de auditoría hecho por el usuario (LOGIN incluido) o, si no tiene
+   * ninguno, su fecha de registro. El registro de auditoría arrancó el
+   * 06/12/2026, así que antes de esa fecha no hay actividad que mirar.
+   * Dos consultas, sin N+1. Búsqueda, filtros y orden los hace el front
+   * (son ~80 usuarios).
+   */
   async findAllUsuarios() {
     const usuarios = await this.prisma.usuario.findMany({
       select: {
@@ -30,15 +40,30 @@ export class AdminService {
         rol: true,
         activo: true,
         createdAt: true,
-        perfil: { select: { plan: true } },
+        perfil: { select: { plan: true, categorias: OFICIOS_SELECT } },
       },
       orderBy: { createdAt: 'desc' },
     });
+    const actividad = await this.prisma.registroAuditoria.groupBy({
+      by: ['actorId'],
+      where: { actorId: { in: usuarios.map((u) => u.id) } },
+      _max: { createdAt: true },
+    });
+    const ultimaPorUsuario = new Map(
+      actividad.map((a) => [a.actorId, a._max.createdAt]),
+    );
     // Sin fila de PerfilEspecialista = GRATUITO, mismo criterio que calcularCupo.
-    return usuarios.map(({ perfil, ...u }) => ({
-      ...u,
-      plan: u.rol === Rol.ESPECIALISTA ? (perfil?.plan ?? Plan.GRATUITO) : null,
-    }));
+    return usuarios.map(({ perfil, ...u }) => {
+      const esEspecialista = u.rol === Rol.ESPECIALISTA;
+      return {
+        ...u,
+        plan: esEspecialista ? (perfil?.plan ?? Plan.GRATUITO) : null,
+        oficios: esEspecialista
+          ? (perfil?.categorias.map((c) => c.categoria) ?? [])
+          : [],
+        ultimaActividad: ultimaPorUsuario.get(u.id) ?? u.createdAt,
+      };
+    });
   }
 
   /**
