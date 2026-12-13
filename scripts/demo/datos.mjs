@@ -20,6 +20,110 @@ export const CATEGORIAS = [
 ];
 
 /**
+ * Tanda S2: los chips de "Trabajos comunes" del front (src/data/tiposTrabajo.ts),
+ * copiados tal cual el 13/12/2026 (S2-03). El backend compara tipoTrabajo sin
+ * mayúsculas ni espacios de los extremos, pero no reconoce sinónimos: todo
+ * tipoTrabajo de la demo tiene que ser uno de estos textos, del rubro del pedido.
+ */
+export const TIPOS_TRABAJO = {
+  'Aire acondicionado': [
+    'Instalación de aire acondicionado',
+    'Service y limpieza de aire acondicionado',
+    'Carga de gas de aire acondicionado',
+    'Reparación de aire acondicionado',
+    'Desinstalación de aire acondicionado',
+  ],
+  Albañilería: [
+    'Arreglo de humedad en pared',
+    'Revoque y reparación de paredes',
+    'Colocación de cerámicos o porcelanato',
+    'Construcción de pared o tabique',
+    'Contrapiso y carpeta',
+  ],
+  Carpintería: [
+    'Mueble a medida',
+    'Arreglo de puerta que no cierra',
+    'Colocación de puertas o ventanas',
+    'Arreglo de muebles',
+    'Plastificado o pulido de pisos de madera',
+  ],
+  Cerrajería: [
+    'Apertura de puerta',
+    'Cambio de cerradura',
+    'Copia de llaves',
+    'Colocación de cerradura de seguridad',
+  ],
+  Computación: [
+    'Reparación de computadora o notebook',
+    'Formateo e instalación de sistema',
+    'Configuración de red e internet',
+    'Eliminación de virus',
+    'Recuperación de archivos',
+  ],
+  Electricidad: [
+    'Instalación de tomacorrientes',
+    'Colocación de luminarias o ventiladores de techo',
+    'Arreglo de cortocircuito',
+    'Cambio de tablero eléctrico',
+    'Revisión de la instalación eléctrica',
+  ],
+  Gas: [
+    'Instalación de cocina o calefón',
+    'Detección de pérdida de gas',
+    'Service de calefón o termotanque',
+    'Instalación de estufa',
+    'Habilitación o plano de gas',
+  ],
+  Herrería: [
+    'Reja para ventana o balcón',
+    'Portón o puerta de hierro',
+    'Soldadura y arreglos',
+    'Estructura metálica',
+  ],
+  Jardinería: [
+    'Corte de pasto',
+    'Poda de árboles o arbustos',
+    'Diseño y armado de jardín',
+    'Instalación de riego',
+    'Mantenimiento periódico de jardín',
+  ],
+  Limpieza: [
+    'Limpieza general de casa o departamento',
+    'Limpieza final de obra',
+    'Limpieza de vidrios',
+    'Limpieza de alfombras o tapizados',
+    'Limpieza de mudanza',
+  ],
+  Mudanzas: [
+    'Mudanza de departamento',
+    'Flete de pocos muebles',
+    'Embalaje y desarme de muebles',
+    'Traslado de electrodomésticos',
+  ],
+  Pintura: [
+    'Pintura de ambiente',
+    'Pintura de frente o exterior',
+    'Pintura de rejas y aberturas',
+    'Arreglo de humedad y pintura',
+    'Empapelado o revestimiento',
+  ],
+  Plomería: [
+    'Arreglo de pérdida de agua',
+    'Destapación de cañería',
+    'Cambio de canilla o grifería',
+    'Instalación de termotanque',
+    'Arreglo de inodoro o depósito',
+  ],
+  'Techos e impermeabilización': [
+    'Impermeabilización de terraza',
+    'Arreglo de filtración en el techo',
+    'Colocación de membrana',
+    'Arreglo de techo de chapa o tejas',
+    'Limpieza de canaletas',
+  ],
+};
+
+/**
  * Juegos de cuentas. Mismos nombres visibles en todos; cambia el email.
  * demo y reserva usan @demo.test para sobrevivir a la purga de @prueba.test
  * del 20/12 (limpieza-j --modo filtrado --patron %@prueba.test).
@@ -36,6 +140,63 @@ export const JUEGOS = {
 export const ESCENOGRAFIA = { dominio: 'demo.test', sufijo: '' };
 
 // ---------------------------------------------------------------- escenografía
+
+/**
+ * Especialistas de relleno del histórico de precios (propuesta J del S2-01):
+ * no son protagonistas, así las calificaciones del histórico no tocan el 4,83
+ * de Alberto ni la historia de Martín. PREMIUM por el admin, porque cada
+ * plomero-gasista manda 12 ofertas.
+ */
+export const ESPECIALISTAS_HISTORICO = {
+  osvaldo: {
+    nombre: 'Osvaldo',
+    apellido: 'Peralta',
+    rol: 'ESPECIALISTA',
+    barrio: 'Floresta',
+    telefono: '11 5555-0211',
+    plan: 'PREMIUM',
+    oficios: ['Plomería', 'Gas'],
+    especialidad: 'Plomero y gasista',
+    experiencia: '20 años',
+    descripcion: 'Plomería y gas domiciliario. Termotanques, calefones y pérdidas.',
+  },
+  ruben: {
+    nombre: 'Rubén',
+    apellido: 'Castro',
+    rol: 'ESPECIALISTA',
+    barrio: 'Villa del Parque',
+    telefono: '11 5555-0212',
+    plan: 'PREMIUM',
+    oficios: ['Plomería', 'Gas'],
+    especialidad: 'Gasista matriculado',
+    experiencia: '12 años',
+    descripcion: 'Instalaciones de gas y agua, griferías y service de equipos.',
+  },
+  walter: {
+    nombre: 'Walter',
+    apellido: 'Godoy',
+    rol: 'ESPECIALISTA',
+    barrio: 'Liniers',
+    telefono: '11 5555-0213',
+    plan: 'PREMIUM',
+    oficios: ['Carpintería'],
+    especialidad: 'Carpintero',
+    experiencia: '15 años',
+    descripcion: 'Puertas, placares y arreglos de carpintería en general.',
+  },
+  ignacio: {
+    nombre: 'Ignacio',
+    apellido: 'Vera',
+    rol: 'ESPECIALISTA',
+    barrio: 'Chacarita',
+    telefono: '11 5555-0214',
+    plan: 'PREMIUM',
+    oficios: ['Carpintería'],
+    especialidad: 'Carpintero de obra',
+    experiencia: '8 años',
+    descripcion: 'Colocación y ajuste de puertas, marcos y muebles.',
+  },
+};
 
 export const PERSONAJES_ESCENOGRAFIA = {
   valeria: {
@@ -78,6 +239,7 @@ export const PERSONAJES_ESCENOGRAFIA = {
     descripcion:
       'Instalaciones eléctricas domiciliarias, tableros y tomacorrientes.',
   },
+  ...ESPECIALISTAS_HISTORICO,
 };
 
 /**
@@ -88,39 +250,39 @@ export const PERSONAJES_ESCENOGRAFIA = {
 export const PEDIDOS_ESCENOGRAFIA = [
   {
     clave: 'carp1',
+    tipoTrabajo: 'Arreglo de muebles',
     cliente: 'valeria',
     categoria: 'Carpintería',
     titulo: 'Cajonera que se traba',
     descripcion:
       'Tengo una cajonera de madera de cuatro cajones; los dos de abajo se traban y hay que forzarlos para abrir. Creo que son las guías.',
-    costoAproximado: 25000,
   },
   {
     clave: 'carp2',
+    tipoTrabajo: 'Mueble a medida',
     cliente: 'jorge',
     categoria: 'Carpintería',
     titulo: 'Estante flotante para el living',
     descripcion:
       'Quiero colocar un estante flotante de 1,20 m en una pared de ladrillo hueco, para libros. Tengo la madera, falta el herraje y la colocación.',
-    costoAproximado: 30000,
   },
   {
     clave: 'carp3',
+    tipoTrabajo: 'Arreglo de muebles',
     cliente: 'carolina',
     categoria: 'Carpintería',
     titulo: 'Puerta de alacena descolgada',
     descripcion:
       'Una puerta de la alacena de la cocina quedó colgando de una sola bisagra. Hay que cambiar las bisagras y regularla.',
-    costoAproximado: 20000,
   },
   {
     clave: 'carp4',
+    tipoTrabajo: 'Arreglo de muebles',
     cliente: 'federico',
     categoria: 'Carpintería',
     titulo: 'Restaurar mesa de madera',
     descripcion:
       'Mesa de comedor de madera maciza con la superficie rayada y una pata floja. Busco lijado, barnizado y ajuste de la pata.',
-    costoAproximado: 80000,
     foto: 'mesa',
   },
   {
@@ -130,55 +292,54 @@ export const PEDIDOS_ESCENOGRAFIA = [
     titulo: 'Zócalos de madera despegados',
     descripcion:
       'En el pasillo y en un dormitorio se despegaron unos 6 metros de zócalo de madera. Hay que volver a fijarlos y masillar.',
-    costoAproximado: 28000,
   },
   {
     clave: 'aire',
+    tipoTrabajo: 'Instalación de aire acondicionado',
     cliente: 'jorge',
     categoria: 'Aire acondicionado',
     titulo: 'Instalación de split de 3000 frigorías',
     descripcion:
       'Compré un split frío/calor de 3000 frigorías. Necesito la instalación en un dormitorio de un segundo piso; la unidad exterior va al balcón.',
-    costoAproximado: 120000,
     foto: 'aire',
   },
   {
     clave: 'elec',
+    tipoTrabajo: 'Instalación de tomacorrientes',
     cliente: 'carolina',
     categoria: 'Electricidad',
     titulo: 'Tomacorrientes que hacen chispa',
     descripcion:
       'Dos tomacorrientes de la cocina hacen chispa al enchufar y uno está flojo. Quiero cambiarlos y que revisen la instalación.',
-    costoAproximado: 35000,
     foto: 'enchufe',
   },
   {
     clave: 'plom1',
+    tipoTrabajo: 'Arreglo de pérdida de agua',
     cliente: 'federico',
     categoria: 'Plomería',
     titulo: 'Pérdida debajo de la pileta de la cocina',
     descripcion:
       'Gotea debajo de la pileta de la cocina, parece el sifón o la conexión del desagüe. El mueble de abajo ya se está hinchando.',
-    costoAproximado: 25000,
     foto: 'pileta',
   },
   {
     clave: 'plom2',
+    tipoTrabajo: 'Arreglo de inodoro o depósito',
     cliente: 'valeria',
     categoria: 'Plomería',
     titulo: 'Inodoro que pierde agua todo el tiempo',
     descripcion:
       'El depósito del inodoro no corta y el agua corre todo el día. Es un depósito de colgar, bastante viejo.',
-    costoAproximado: 22000,
   },
   {
     clave: 'plom3',
+    tipoTrabajo: 'Destapación de cañería',
     cliente: 'jorge',
     categoria: 'Plomería',
     titulo: 'Destapar desagüe de la ducha',
     descripcion:
       'El desagüe de la ducha tarda muchísimo en drenar. Probé con productos y no mejoró.',
-    costoAproximado: 18000,
   },
   {
     clave: 'gas1',
@@ -187,26 +348,25 @@ export const PEDIDOS_ESCENOGRAFIA = [
     titulo: 'Calefactor que no enciende',
     descripcion:
       'El calefactor tiro balanceado del living no prende el piloto. Necesito revisión y, si hace falta, cambio de termocupla.',
-    costoAproximado: 30000,
   },
   {
     clave: 'pint',
+    tipoTrabajo: 'Pintura de ambiente',
     cliente: 'federico',
     categoria: 'Pintura',
     titulo: 'Pintar habitación de 3 x 4',
     descripcion:
       'Pintar paredes y techo de un dormitorio de 3 x 4 m. Hay una mancha de humedad vieja en una esquina que ya está seca.',
-    costoAproximado: 90000,
     foto: 'pared',
   },
   {
     clave: 'cerr',
+    tipoTrabajo: 'Cambio de cerradura',
     cliente: 'jorge',
     categoria: 'Cerrajería',
     titulo: 'Cambio de cerradura de la puerta de entrada',
     descripcion:
       'Quiero cambiar la cerradura de la puerta de entrada del departamento por una de doble paleta.',
-    costoAproximado: 45000,
   },
 ];
 
@@ -228,6 +388,103 @@ export const REPORTE_ESCENOGRAFIA = {
     },
   ],
   motivo: 'Me pidió seguir por WhatsApp y cobrar por fuera de la plataforma.',
+};
+
+/**
+ * Histórico de precios por tipo (propuesta J del S2-01, aprobada el 13/12):
+ * 4 tipos × 4 pedidos × 2 ofertas. Cada pedido: el cliente lo crea con
+ * tipoTrabajo, los dos especialistas ofertan, el cliente acepta la primera (la
+ * otra queda RECHAZADA, que cuenta) y finaliza (desenlace FINALIZADO, cuenta).
+ * Quedan FINALIZADOS: fuera del feed. Se carga una sola vez, en la escenografía.
+ * Los precios dan el rango de la tabla de la propuesta; las ofertas de la demo
+ * caen adentro (lo chequean plan.test.mjs y verificar-juego.mjs).
+ */
+const TIPOS_HISTORICO = [
+  {
+    clave: 'puerta',
+    categoria: 'Carpintería',
+    tipoTrabajo: 'Arreglo de puerta que no cierra',
+    esps: ['walter', 'ignacio'],
+    mensaje: 'Reviso bisagras y cerradero, cepillo la hoja y la dejo regulada.',
+    pedidos: [
+      ['Puerta del baño que roza y no cierra', 'La puerta del baño roza abajo y hay que empujarla para que cierre.', [32000, 28000]],
+      ['Puerta de dormitorio hinchada', 'Con la humedad la puerta del dormitorio se hinchó y no entra en el marco.', [36000, 30000]],
+      ['Puerta de cocina que no traba', 'La puerta de la cocina no queda trabada: el pestillo no llega al cerradero.', [34000, 38000]],
+      ['Puerta de entrada descuadrada', 'La puerta de entrada se descuadró y cuesta cerrarla con llave.', [40000, 45000]],
+    ],
+  },
+  {
+    clave: 'canilla',
+    categoria: 'Plomería',
+    tipoTrabajo: 'Cambio de canilla o grifería',
+    esps: ['osvaldo', 'ruben'],
+    mensaje: 'Cambio la grifería y los flexibles; llevo los repuestos.',
+    pedidos: [
+      ['Cambio de canilla del lavadero', 'La canilla del lavadero gotea y la llave ya no cierra bien.', [12000, 10000]],
+      ['Cambio de flexibles de la cocina', 'Los flexibles de la canilla de la cocina están oxidados y pierden.', [14000, 13000]],
+      ['Canilla del baño que gotea', 'La canilla del lavatorio gotea todo el día aunque esté cerrada.', [15000, 16000]],
+      ['Cambio de grifería de la ducha', 'Quiero cambiar la grifería de la ducha por una monocomando.', [18000, 20000]],
+    ],
+  },
+  {
+    clave: 'termo',
+    categoria: 'Gas',
+    tipoTrabajo: 'Service de calefón o termotanque',
+    esps: ['osvaldo', 'ruben'],
+    mensaje: 'Reviso el equipo, la ventilación y la conexión de gas, con prueba de funcionamiento.',
+    pedidos: [
+      ['Termotanque que no calienta', 'El termotanque prende pero el agua sale tibia.', [55000, 50000]],
+      ['Cambio de termotanque de 80 litros', 'Hay que reemplazar el termotanque de 80 litros, que pierde por abajo.', [60000, 58000]],
+      ['Service del termotanque', 'Quiero un service completo del termotanque antes del invierno.', [65000, 70000]],
+      ['Reemplazo de calefón por termotanque', 'Quiero sacar el calefón y poner un termotanque a gas.', [75000, 85000]],
+    ],
+  },
+  {
+    clave: 'perdida',
+    categoria: 'Plomería',
+    tipoTrabajo: 'Arreglo de pérdida de agua',
+    esps: ['osvaldo', 'ruben'],
+    mensaje: 'Busco la pérdida, cambio la conexión dañada y pruebo que no gotee.',
+    pedidos: [
+      ['Pérdida bajo la mesada del baño', 'Hay agua debajo de la mesada del baño; parece la conexión del desagüe.', [20000, 18000]],
+      ['Pérdida en la conexión del lavarropas', 'La conexión de agua del lavarropas pierde cuando carga.', [22000, 21000]],
+      ['Mancha de humedad por una pérdida', 'Apareció una mancha en la pared del baño; creo que hay un caño que pierde.', [24000, 25000]],
+      ['Pérdida en la llave de paso', 'La llave de paso de la cocina pierde agua por el vástago.', [26000, 28000]],
+    ],
+  },
+];
+
+const CLIENTES_HISTORICO = ['valeria', 'jorge', 'carolina', 'federico'];
+
+export const HISTORICO_PRECIOS = TIPOS_HISTORICO.flatMap((t) =>
+  t.pedidos.map(([titulo, descripcion, precios], i) => ({
+    clave: `hist-${t.clave}-${i + 1}`,
+    tipoTrabajo: t.tipoTrabajo,
+    categoria: t.categoria,
+    cliente: CLIENTES_HISTORICO[i],
+    titulo,
+    descripcion,
+    ofertas: precios.map((precio, j) => ({
+      esp: t.esps[j],
+      precio,
+      mensaje: t.mensaje,
+    })),
+    aceptar: 0,
+    finalizar: {
+      puntuacion: i % 2 === 0 ? 5 : 4,
+      comentario: 'Buen trabajo, cumplió con lo acordado.',
+    },
+  })),
+);
+
+/**
+ * El pedido que Natalí crea en vivo en el acto 1 (no se carga): el rango TIPO
+ * tiene que existir para su tipo.
+ */
+export const ACTO_1 = {
+  categoria: 'Plomería',
+  tipoTrabajo: 'Arreglo de pérdida de agua',
+  titulo: 'Pérdida de agua bajo la mesada',
 };
 
 // ---------------------------------------------------------------- por juego
@@ -468,12 +725,12 @@ export const TRABAJOS_PREVIOS = [
 export const PEDIDOS_DEMO = [
   {
     clave: 'D2',
+    tipoTrabajo: 'Arreglo de puerta que no cierra',
     cliente: 'natali',
     categoria: 'Carpintería',
     titulo: 'Puerta de placard que no cierra',
     descripcion:
       'La puerta corrediza del placard del dormitorio se sale del riel y no cierra. Creo que hay que cambiar las ruedas.',
-    costoAproximado: 30000,
     foto: 'placard',
     propuesta: {
       esp: 'ramiro',
@@ -483,12 +740,12 @@ export const PEDIDOS_DEMO = [
   },
   {
     clave: 'D3',
+    tipoTrabajo: 'Cambio de canilla o grifería',
     cliente: 'natali',
     categoria: 'Plomería',
     titulo: 'Cambio de flexible del lavatorio',
     descripcion:
       'El flexible del lavatorio del baño gotea cuando abro la canilla.',
-    costoAproximado: 15000,
     foto: 'flexible',
     propuesta: {
       esp: 'alberto',
@@ -520,11 +777,11 @@ export const PEDIDOS_DEMO = [
   },
   {
     clave: 'D9',
+    tipoTrabajo: 'Service de calefón o termotanque',
     cliente: 'natali',
     categoria: 'Gas',
     titulo: 'Instalación de termotanque',
     descripcion: 'Quiero reemplazar el termotanque viejo por uno nuevo a gas.',
-    costoAproximado: 60000,
     foto: 'termotanque',
     propuesta: {
       esp: 'alberto',
@@ -580,12 +837,12 @@ export const PROPUESTAS_MARTIN = [
 /** D7 por juego: Carla propone a Hernán, le pide arreglar por fuera y Hernán reporta el chat. */
 export const REPORTE_JUEGO = {
   clave: 'D7',
+  tipoTrabajo: 'Pintura de rejas y aberturas',
   cliente: 'hernan',
   categoria: 'Pintura',
   titulo: 'Pintar las rejas del balcón',
   descripcion:
     'Rejas de hierro del balcón con óxido; hay que lijar, pasar antióxido y pintar.',
-  costoAproximado: 40000,
   propuesta: {
     esp: 'carla',
     precio: 45000,

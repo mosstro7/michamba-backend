@@ -2,11 +2,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  ACTO_1,
+  CATEGORIAS,
+  ESPECIALISTAS_HISTORICO,
   FOTOS_PEDIDOS,
+  HISTORICO_PRECIOS,
   JUEGOS,
+  PEDIDOS_DEMO,
   PEDIDOS_ESCENOGRAFIA,
   PERSONAJES_ESCENOGRAFIA,
   PERSONAJES_JUEGO,
+  PROPUESTAS_MARTIN,
+  REPORTE_ESCENOGRAFIA,
+  REPORTE_JUEGO,
+  TIPOS_TRABAJO,
   TRABAJOS_PREVIOS,
 } from './datos.mjs';
 import { generarPassword } from './comun.mjs';
@@ -289,6 +298,155 @@ test('resumen cuenta requests por ruta', () => {
   assert.equal(r.porRuta['socket send_message'], 9);
   assert.equal(r.porRuta['PATCH /orders/:id/finalizar'], 6);
   assert.equal(r.porRuta['PATCH /orders/:id/cancel'], 1);
+});
+
+// ------------------------------------------------ Tanda S2: tipo y rango de precio
+
+/** Igual que armarEstimacion del backend (p25-p75 interpolado, centenas). */
+const percentil = (xs, p) => {
+  const pos = (xs.length - 1) * p;
+  const a = Math.floor(pos);
+  const b = Math.ceil(pos);
+  return xs[a] + (xs[b] - xs[a]) * (pos - a);
+};
+const centenas = (n) => Math.round(n / 100) * 100;
+const rangoDe = (precios) => {
+  const xs = [...precios].sort((a, b) => a - b);
+  return {
+    desde: centenas(percentil(xs, 0.25)),
+    hasta: centenas(percentil(xs, 0.75)),
+    mediana: centenas(percentil(xs, 0.5)),
+  };
+};
+
+const pedidosCreados = (pasos) => pasos.filter((p) => p.ruta === '/orders');
+
+test('ningún pedido manda costoAproximado; todo tipoTrabajo es un chip del front de su rubro', () => {
+  const todos = [
+    ...pedidosCreados(planEscenografia()),
+    ...pedidosCreados(planJuego()),
+  ];
+  assert.ok(todos.every((p) => !('costoAproximado' in p.cuerpo)));
+  const usados = [
+    ...PEDIDOS_ESCENOGRAFIA,
+    ...PEDIDOS_DEMO,
+    ...HISTORICO_PRECIOS,
+    REPORTE_JUEGO,
+    ACTO_1,
+  ].filter((p) => p.tipoTrabajo !== undefined);
+  assert.ok(usados.length > 20);
+  for (const p of usados)
+    assert.ok(
+      TIPOS_TRABAJO[p.categoria]?.includes(p.tipoTrabajo),
+      `${p.clave ?? p.titulo}: "${p.tipoTrabajo}" no es un chip de ${p.categoria}`,
+    );
+  assert.deepEqual(Object.keys(TIPOS_TRABAJO).sort(), [...CATEGORIAS].sort());
+  for (const d of PEDIDOS_DEMO) assert.ok(d.tipoTrabajo, d.clave);
+});
+
+test('histórico: 4 tipos × 4 pedidos × 2 ofertas, sin protagonistas, crear → ofertas → aceptar → finalizar', () => {
+  assert.equal(HISTORICO_PRECIOS.length, 16);
+  const porTipo = {};
+  for (const h of HISTORICO_PRECIOS)
+    porTipo[h.tipoTrabajo] = (porTipo[h.tipoTrabajo] ?? 0) + 1;
+  assert.deepEqual(Object.values(porTipo), [4, 4, 4, 4]);
+  const protagonistas = Object.keys(PERSONAJES_JUEGO);
+  const pasos = planEscenografia();
+  for (const h of HISTORICO_PRECIOS) {
+    assert.equal(h.ofertas.length, 2);
+    for (const o of h.ofertas) {
+      assert.ok(!protagonistas.includes(o.esp), o.esp);
+      assert.ok(ESPECIALISTAS_HISTORICO[o.esp], o.esp);
+      assert.ok(
+        PERSONAJES_ESCENOGRAFIA[o.esp].oficios.includes(h.categoria),
+        `${o.esp} no tiene el oficio ${h.categoria}`,
+      );
+    }
+    const i = (pred) => pasos.findIndex(pred);
+    const crear = i((p) => p.guardar?.[`pedido.${h.clave}`]);
+    const ofertas = h.ofertas.map((_, j) =>
+      i((p) => p.guardar?.[`propuesta.${h.clave}.${j}`]),
+    );
+    const acept = i(
+      (p) => p.ruta === `/proposals/{propuesta.${h.clave}.0}/accept`,
+    );
+    const fin = i((p) => p.ruta === `/orders/{pedido.${h.clave}}/finalizar`);
+    assert.ok(crear >= 0 && ofertas.every((o) => o > crear), h.clave);
+    assert.ok(ofertas.every((o) => o < acept) && acept < fin, h.clave);
+    assert.equal(pasos[crear].cuerpo.tipoTrabajo, h.tipoTrabajo);
+    assert.equal(pasos[fin].actor, h.cliente);
+  }
+});
+
+test('los especialistas de relleno pasan a PREMIUM antes de su primera oferta', () => {
+  const pasos = planEscenografia();
+  for (const actor of Object.keys(ESPECIALISTAS_HISTORICO)) {
+    const plan = pasos.findIndex(
+      (p) => p.ruta === `/admin/usuarios/{usuario.${actor}}/plan`,
+    );
+    const primera = pasos.findIndex(
+      (p) => p.ruta === '/proposals' && p.actor === actor,
+    );
+    assert.ok(plan >= 0 && plan < primera, actor);
+    assert.deepEqual(pasos[plan].cuerpo, { plan: 'PREMIUM' });
+    assert.ok(
+      pasos.filter((p) => p.ruta === '/proposals' && p.actor === actor)
+        .length > 0,
+    );
+  }
+});
+
+test('rango por tipo: el de la propuesta, y la oferta de la demo adentro con 0 a 5 juegos cargados', () => {
+  const historico = (tipo) =>
+    HISTORICO_PRECIOS.filter((h) => h.tipoTrabajo === tipo).flatMap((h) =>
+      h.ofertas.map((o) => o.precio),
+    );
+  assert.deepEqual(rangoDe(historico('Arreglo de puerta que no cierra')), {
+    desde: 31500,
+    hasta: 38500,
+    mediana: 35000,
+  });
+  assert.deepEqual(rangoDe(historico('Cambio de canilla o grifería')), {
+    desde: 12800,
+    hasta: 16500,
+    mediana: 14500,
+  });
+  assert.deepEqual(rangoDe(historico('Service de calefón o termotanque')), {
+    desde: 57300,
+    hasta: 71300,
+    mediana: 62500,
+  });
+  assert.deepEqual(rangoDe(historico(ACTO_1.tipoTrabajo)), {
+    desde: 20800,
+    hasta: 25300,
+    mediana: 23000,
+  });
+  // Las únicas otras ofertas a pedidos de estos tipos son las de la demo
+  // (una por juego); los trabajos previos y D6 no suman ofertas a estos tipos.
+  const tiposDemo = new Set([
+    ...PEDIDOS_DEMO.map((d) => d.tipoTrabajo),
+    ACTO_1.tipoTrabajo,
+  ]);
+  for (const t of TRABAJOS_PREVIOS) assert.equal(t.tipoTrabajo, undefined);
+  const conOfertas = new Set([
+    REPORTE_ESCENOGRAFIA.pedido,
+    ...PROPUESTAS_MARTIN.map((m) => m.pedido),
+  ]);
+  for (const p of PEDIDOS_ESCENOGRAFIA.filter((x) => conOfertas.has(x.clave)))
+    assert.ok(!tiposDemo.has(p.tipoTrabajo), p.clave);
+  assert.ok(!tiposDemo.has(REPORTE_JUEGO.tipoTrabajo));
+  for (const d of PEDIDOS_DEMO) {
+    for (let juegos = 0; juegos <= 5; juegos++) {
+      const r = rangoDe([
+        ...historico(d.tipoTrabajo),
+        ...Array(juegos).fill(d.propuesta.precio),
+      ]);
+      assert.ok(
+        d.propuesta.precio >= r.desde && d.propuesta.precio <= r.hasta,
+        `${d.clave} con ${juegos} juegos: ${d.propuesta.precio} fuera de ${r.desde}-${r.hasta}`,
+      );
+    }
+  }
 });
 
 test('generarPassword cumple el registro (8-72, al menos una letra y un número)', () => {

@@ -11,6 +11,7 @@
 import {
   CATEGORIAS,
   ESCENOGRAFIA,
+  HISTORICO_PRECIOS,
   JUEGOS,
   PEDIDOS_DEMO,
   PEDIDOS_ESCENOGRAFIA,
@@ -85,9 +86,7 @@ const crearPedido = (clave, p, barrio) => ({
     descripcion: p.descripcion,
     categoriaId: `{cat:${p.categoria}}`,
     barrio,
-    ...(p.costoAproximado !== undefined && {
-      costoAproximado: p.costoAproximado,
-    }),
+    ...(p.tipoTrabajo !== undefined && { tipoTrabajo: p.tipoTrabajo }),
   },
   guardar: { [`pedido.${clave}`]: 'id' },
 });
@@ -158,6 +157,33 @@ export function planEscenografia() {
     { tipo: 'mensajes', chat: `{chat.${r.pedido}}`, mensajes: r.mensajes },
     reportar(r.pedido, r.cliente, r.motivo),
   );
+  // Histórico de precios: relleno PREMIUM (antes de su 6.ª oferta) y, por
+  // pedido, crear → 2 ofertas → aceptar una → finalizar.
+  for (const [actor, p] of Object.entries(P)) {
+    if (p.plan === 'PREMIUM')
+      pasos.push({
+        tipo: 'http',
+        actor: 'admin',
+        metodo: 'PATCH',
+        ruta: `/admin/usuarios/{usuario.${actor}}/plan`,
+        cuerpo: { plan: 'PREMIUM' },
+      });
+  }
+  for (const h of HISTORICO_PRECIOS) {
+    pasos.push(crearPedido(h.clave, h, P[h.cliente].barrio));
+    h.ofertas.forEach((o, j) =>
+      pasos.push(
+        proponer(`${h.clave}.${j}`, o.esp, o.precio, o.mensaje, `{pedido.${h.clave}}`),
+      ),
+    );
+    pasos.push(aceptar(`${h.clave}.${h.aceptar}`, h.cliente), {
+      tipo: 'http',
+      actor: h.cliente,
+      metodo: 'PATCH',
+      ruta: `/orders/{pedido.${h.clave}}/finalizar`,
+      cuerpo: h.finalizar,
+    });
+  }
   return pasos;
 }
 
