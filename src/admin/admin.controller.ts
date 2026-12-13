@@ -22,6 +22,7 @@ import { AdminPedidosService } from './admin-pedidos.service';
 import { BajaPedidoDto, ListarPedidosAdminDto } from './dto/pedidos-admin.dto';
 import { AvisoDto } from './dto/aviso.dto';
 import { AdminCalificacionesService } from './admin-calificaciones.service';
+import { AdminFichaService } from './admin-ficha.service';
 import { FotosService } from '../fotos/fotos.service';
 import {
   ListarCalificacionesAdminDto,
@@ -39,12 +40,22 @@ export class AdminController {
     private readonly adminPedidos: AdminPedidosService,
     private readonly adminCalificaciones: AdminCalificacionesService,
     private readonly fotos: FotosService,
+    private readonly adminFicha: AdminFichaService,
   ) {}
 
   @Get('usuarios')
   @ApiOperation({ summary: 'Listar todos los usuarios' })
   findAll() {
     return this.adminService.findAllUsuarios();
+  }
+
+  @Get('usuarios/:id')
+  @ApiOperation({
+    summary:
+      'Tanda S2: ficha de un usuario (cualquier rol, también desactivado). CLIENTE: pedidos y reseñas recibidas. ESPECIALISTA: oficios, documentos (sin URL), cupo, reputación, reseñas recibidas, propuestas por estado y trabajos finalizados. Las reseñas ocultas vienen marcadas y no cuentan en el promedio. 404 si no existe',
+  })
+  ficha(@Param('id') id: string) {
+    return this.adminFicha.ficha(id);
   }
 
   @Patch('usuarios/:id/plan')
