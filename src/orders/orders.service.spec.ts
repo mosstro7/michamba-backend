@@ -30,6 +30,8 @@ const crear = (oficios: { id: string; nombre: string }[] = []) => {
         { id: 'cat-plom', nombre: 'Plomería' },
       ]),
     },
+    // Tanda S2: ofertas para la estimación de GET /orders/:id (sin ofertas).
+    propuesta: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const service = new OrdersService(
     prisma as unknown as PrismaService,
@@ -833,6 +835,26 @@ describe('OrdersService.editar (Tanda P)', () => {
 
     expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
       costoAproximado: null,
+    });
+  });
+
+  it('Tanda S2: tipoTrabajo se edita y se borra con null; el registro no lleva el texto', async () => {
+    const { prisma, service } = crearEdicion();
+    prisma.pedido.findUniqueOrThrow.mockResolvedValue({
+      ...ACTUAL,
+      tipoTrabajo: 'Cambio de canilla',
+    });
+
+    await service.editar('ped1', 'cli1', { tipoTrabajo: 'Pérdida bajo la mesada' });
+    expect(prisma.pedido.update.mock.calls[0][0].data).toEqual({
+      tipoTrabajo: 'Pérdida bajo la mesada',
+    });
+    const reg = prisma.registroAuditoria.create.mock.calls[0][0].data;
+    expect(reg.metadata).toEqual({ campos: ['tipoTrabajo'] });
+
+    await service.editar('ped1', 'cli1', { tipoTrabajo: null });
+    expect(prisma.pedido.update.mock.calls[1][0].data).toEqual({
+      tipoTrabajo: null,
     });
   });
 

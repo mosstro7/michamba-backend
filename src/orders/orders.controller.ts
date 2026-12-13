@@ -31,6 +31,7 @@ import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FeedOrdersDto } from './dto/feed-orders.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
+import { EstimacionDto } from './dto/estimacion.dto';
 import { OrdersService } from './orders.service';
 import { FotosService } from '../fotos/fotos.service';
 import { FOTO_PEDIDO_MAX_BYTES } from '../fotos/fotos-vista';
@@ -71,6 +72,18 @@ export class OrdersController {
     return this.ordersService.feed(user.id, dto);
   }
 
+  // Tanda S2. Declarado antes de :id, igual que feed.
+  @Get('estimacion')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE, Rol.ADMIN)
+  @ApiOperation({
+    summary:
+      'Tanda S2: rango de precio estimado con ofertas reales de los últimos 180 días (p25-p75 y mediana, en centenas). nivel TIPO si hay 3 o más ofertas a pedidos del mismo tipoTrabajo, si no RUBRO con el mismo mínimo, si no null. Solo CLIENTE y ADMIN',
+  })
+  estimacion(@Query() dto: EstimacionDto) {
+    return this.ordersService.estimacion(dto.categoriaId, dto.tipoTrabajo);
+  }
+
   @Get('mine')
   @ApiOperation({ summary: 'Listar pedidos del cliente autenticado' })
   findMine(@CurrentUser() user: { id: string }) {
@@ -80,7 +93,7 @@ export class OrdersController {
   @Get(':id')
   @ApiOperation({
     summary:
-      'Ver detalle de un pedido. CLIENTE dueño y ADMIN: todas las propuestas. ESPECIALISTA: solo la suya. CLIENTE que no es dueño: 403',
+      'Ver detalle de un pedido. CLIENTE dueño y ADMIN: todas las propuestas y estimacion (Tanda S2). ESPECIALISTA: solo la suya, sin estimacion. CLIENTE que no es dueño: 403',
   })
   findOne(
     @Param('id') id: string,
@@ -94,7 +107,7 @@ export class OrdersController {
   @Roles(Rol.CLIENTE)
   @ApiOperation({
     summary:
-      'Editar título, descripción, barrio o costo aproximado (null lo borra) de un pedido ABIERTO sin propuestas PENDIENTE (solo CLIENTE dueño). 409 PEDIDO_CON_PROPUESTAS o PEDIDO_NO_ABIERTO',
+      'Editar título, descripción, barrio, tipoTrabajo o costo aproximado (null borra los dos últimos) de un pedido ABIERTO sin propuestas PENDIENTE (solo CLIENTE dueño). 409 PEDIDO_CON_PROPUESTAS o PEDIDO_NO_ABIERTO',
   })
   editar(
     @Param('id') id: string,

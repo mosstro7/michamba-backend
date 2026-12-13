@@ -9,7 +9,12 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { Recortar } from '../../common/textos';
-import { BARRIO_MAX, DESCRIPCION_MAX, TITULO_MAX } from './limites';
+import {
+  BARRIO_MAX,
+  DESCRIPCION_MAX,
+  TIPO_TRABAJO_MAX,
+  TITULO_MAX,
+} from './limites';
 
 /** Los textos se validan si vienen, aunque sea null (null no se acepta). */
 const enviado = (o: object, valor: unknown) => valor !== undefined;
@@ -46,10 +51,24 @@ export class UpdateOrderDto {
   barrio?: string;
 
   @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: TIPO_TRABAJO_MAX,
+    description: 'Tanda S2: tipo de trabajo (chip); null lo borra',
+  })
+  @IsOptional()
+  @Recortar()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(TIPO_TRABAJO_MAX)
+  tipoTrabajo?: string | null;
+
+  @ApiPropertyOptional({
     type: Number,
     nullable: true,
     minimum: 0,
-    description: 'null borra el costo aproximado',
+    deprecated: true,
+    description: 'Tanda S2: ya no se usa. null borra el costo aproximado',
   })
   @IsOptional()
   @IsNumber()

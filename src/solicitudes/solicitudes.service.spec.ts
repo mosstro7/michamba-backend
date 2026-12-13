@@ -363,7 +363,8 @@ describe('SolicitudesService.aprobar / rechazar', () => {
     });
     expect(prisma.pedido.updateMany).toHaveBeenCalledWith({
       where: { id: 'ped1', estado: EstadoPedido.ABIERTO },
-      data: { categoriaId: 'plom' },
+      // Tanda S2: el tipo de trabajo del rubro viejo se borra.
+      data: { categoriaId: 'plom', tipoTrabajo: null },
     });
     expect(notifications.notify).toHaveBeenCalledWith(
       'cli1',

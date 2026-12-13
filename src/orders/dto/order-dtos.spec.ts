@@ -107,4 +107,27 @@ describe('UpdateOrderDto (Tanda P)', () => {
     const { campos } = await parsear(UpdateOrderDto, { costoAproximado: -1 });
     expect(campos).toEqual(['costoAproximado']);
   });
+
+  it('Tanda S2: tipoTrabajo se recorta, null lo borra, vacío o de más de 100 es inválido', async () => {
+    const ok = await parsear(UpdateOrderDto, { tipoTrabajo: '  Cambio de canilla ' });
+    expect(ok.campos).toEqual([]);
+    expect(ok.dto.tipoTrabajo).toBe('Cambio de canilla');
+    const nulo = await parsear(UpdateOrderDto, { tipoTrabajo: null });
+    expect(nulo.campos).toEqual([]);
+    expect(nulo.dto.tipoTrabajo).toBeNull();
+    expect((await parsear(UpdateOrderDto, { tipoTrabajo: '  ' })).campos).toEqual(['tipoTrabajo']);
+    expect((await parsear(UpdateOrderDto, { tipoTrabajo: 'x'.repeat(101) })).campos).toEqual(['tipoTrabajo']);
+  });
+});
+
+describe('CreateOrderDto: tipoTrabajo (Tanda S2)', () => {
+  it('opcional; se recorta; 100 es el máximo; vacío es inválido', async () => {
+    expect((await parsear(CreateOrderDto, PEDIDO)).dto.tipoTrabajo).toBeUndefined();
+    const ok = await parsear(CreateOrderDto, { ...PEDIDO, tipoTrabajo: ' Pérdida de agua bajo la mesada ' });
+    expect(ok.campos).toEqual([]);
+    expect(ok.dto.tipoTrabajo).toBe('Pérdida de agua bajo la mesada');
+    expect((await parsear(CreateOrderDto, { ...PEDIDO, tipoTrabajo: 'x'.repeat(100) })).campos).toEqual([]);
+    expect((await parsear(CreateOrderDto, { ...PEDIDO, tipoTrabajo: 'x'.repeat(101) })).campos).toEqual(['tipoTrabajo']);
+    expect((await parsear(CreateOrderDto, { ...PEDIDO, tipoTrabajo: ' ' })).campos).toEqual(['tipoTrabajo']);
+  });
 });
