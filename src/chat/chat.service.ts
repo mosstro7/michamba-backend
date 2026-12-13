@@ -50,6 +50,7 @@ const PEDIDO_DE_CHAT_SELECT = {
   id: true,
   titulo: true,
   estado: true,
+  canceladoPor: true, // Tanda S2 (S2-02), aditivo
   cliente: { select: USUARIO_PUBLICO_SELECT },
 } satisfies Prisma.PedidoSelect;
 
@@ -517,7 +518,8 @@ export class ChatService {
 
   // `mensajes` (último mensaje en un array) se mantiene por compatibilidad;
   // `ultimoMensaje` y `mensajesNoLeidos` tienen la misma forma que en
-  // GET /chats/order/:orderId.
+  // GET /chats/order/:orderId. Tanda S2 (S2-02): `propuesta` { id, estado,
+  // desenlace } y `pedido.canceladoPor`. No marca nada como leído.
   async getUserChats(userId: string) {
     const chats = await this.prisma.chat.findMany({
       where: {
@@ -538,13 +540,56 @@ export class ChatService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const unreadByChat = await this.countUnreadByChat(chats.map((c) => c.id), userId);
+    const [unreadByChat, propuestaPorChat] = await Promise.all([
+      this.countUnreadByChat(chats.map((c) => c.id), userId),
+      this.propuestasDeChats(chats),
+    ]);
 
     return chats.map((chat) => ({
       ...chat,
       especialista: aplanarEspecialista(chat.especialista),
       ultimoMensaje: chat.mensajes[0] ?? null,
       mensajesNoLeidos: unreadByChat.get(chat.id) ?? 0,
+      propuesta: propuestaPorChat.get(chat.id) ?? null,
     }));
+  }
+
+  /**
+   * Tanda S2 (S2-02): la propuesta del especialista de cada chat (la más
+   * nueva, como en getChat), en una sola consulta: trae las propuestas de
+   * esos pedidos y especialistas y elige en memoria la de cada par.
+   */
+  private async propuestasDeChats(
+    chats: { id: string; especialistaId: string; pedido: { id: string } }[],
+  ) {
+    const resultado = new Map<
+      string,
+      { id: string; estado: EstadoPropuesta; desenlace: DesenlaceTrabajo | null }
+    >();
+    if (chats.length === 0) return resultado;
+    const propuestas = await this.prisma.propuesta.findMany({
+      where: {
+        pedidoId: { in: [...new Set(chats.map((c) => c.pedido.id))] },
+        especialistaId: { in: [...new Set(chats.map((c) => c.especialistaId))] },
+      },
+      select: {
+        id: true,
+        estado: true,
+        desenlace: true,
+        pedidoId: true,
+        especialistaId: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    for (const chat of chats) {
+      const p = propuestas.find(
+        (x) =>
+          x.pedidoId === chat.pedido.id && x.especialistaId === chat.especialistaId,
+      );
+      if (p) {
+        resultado.set(chat.id, { id: p.id, estado: p.estado, desenlace: p.desenlace });
+      }
+    }
+    return resultado;
   }
 }
