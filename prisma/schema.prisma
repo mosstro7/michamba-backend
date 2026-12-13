@@ -182,6 +182,10 @@ model Pedido {
   canceladoPor      Rol?
   motivoCancelacion String?
   canceladoEn       DateTime?
+  // Tanda S2: el tipo de trabajo elegido (chip del catálogo del front, texto
+  // libre). Sirve para estimar el rango de precio con ofertas de pedidos del
+  // mismo tipo. costoAproximado queda sin usar (migración aditiva).
+  tipoTrabajo       String?
 
   cliente    Usuario   @relation("PedidosCliente", fields: [clienteId], references: [id])
   categoria  Categoria @relation(fields: [categoriaId], references: [id])
@@ -193,6 +197,7 @@ model Pedido {
   solicitudesCambio SolicitudCambio[]
   fotos          Foto[]
 
+  @@index([categoriaId, tipoTrabajo])
   @@map("pedidos")
 }
 
