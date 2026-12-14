@@ -18,6 +18,7 @@ import {
   ACTO_1,
   ESPECIALISTAS_HISTORICO,
   HISTORICO_PRECIOS,
+  PEDIDO_FLETE,
   PEDIDOS_ESCENOGRAFIA,
   PERSONAJES_JUEGO,
   PROPUESTAS_MARTIN,
@@ -313,6 +314,33 @@ async function verificarJuego(api, juego, salida, esc) {
       ...PROPUESTAS_MARTIN.map((p) => esc.ctx[`pedido.${p.pedido}`]),
     ].every((x) => feedR.some((p) => p.id === x)),
   );
+
+  console.log('\nPedido que no corresponde (J-05):');
+  const f = PEDIDO_FLETE;
+  const idFlete = c[`pedido.${f.clave}`];
+  if (!idFlete) chequear(`"${f.titulo}" cargado`, false, 'falta pedido.flete en la salida');
+  else {
+    const pf = await api.como('admin', 'GET', `/orders/${idFlete}`);
+    chequear(
+      `"${f.titulo}" de Lucía: ABIERTO, ${f.categoria}, "${f.tipoTrabajo}", 0 propuestas, 1 foto`,
+      pf.estado === 'ABIERTO' &&
+        pf.clienteId === id(f.cliente) &&
+        pf.categoria?.nombre === f.categoria &&
+        pf.tipoTrabajo === f.tipoTrabajo &&
+        pf.descripcion === f.descripcion &&
+        lista(pf.propuestas).length === 0 &&
+        lista(pf.fotos).length === 1,
+      `${pf.estado}, ${pf.categoria?.nombre}, ${lista(pf.propuestas).length} propuesta(s), ${lista(pf.fotos).length} foto(s)`,
+    );
+    for (const a of ['alberto', 'martin', 'ramiro']) {
+      const feed = lista(await api.como(a, 'GET', '/orders/feed'));
+      chequear(
+        `no aparece en el feed (Mis oficios) de ${a}`,
+        !feed.some((p) => p.id === idFlete),
+        `${feed.length} pedidos`,
+      );
+    }
+  }
 
   console.log('\nAdmin (D7 y pendientes):');
   const reportes = lista(await api.como('admin', 'GET', '/reports'));
