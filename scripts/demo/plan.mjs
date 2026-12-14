@@ -13,6 +13,7 @@ import {
   ESCENOGRAFIA,
   HISTORICO_PRECIOS,
   JUEGOS,
+  PEDIDO_FLETE,
   PEDIDOS_DEMO,
   PEDIDOS_ESCENOGRAFIA,
   PERSONAJES_ESCENOGRAFIA,
@@ -328,7 +329,18 @@ export function planJuego() {
     { tipo: 'mensajes', chat: `{chat.${r.clave}}`, mensajes: r.mensajes },
     reportar(r.clave, r.cliente, r.motivo),
   );
+  // 8. J-05: el pedido "que no corresponde" (también sale solo con --solo flete)
+  pasos.push(...planFlete());
   return pasos;
+}
+
+/** J-05: Lucía crea "Flete de un sillón" con su foto (la foto no es opcional). */
+export function planFlete() {
+  const f = PEDIDO_FLETE;
+  return [
+    crearPedido(f.clave, f, PERSONAJES_JUEGO[f.cliente].barrio),
+    { ...fotoPedido(f.clave, f.cliente, f.foto), opcional: false },
+  ];
 }
 
 // ------------------------------------------------------------------ referencias

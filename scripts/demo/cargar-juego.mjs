@@ -2,6 +2,7 @@
 //
 //   node scripts/demo/cargar-juego.mjs --escenografia [--dry-run]
 //   node scripts/demo/cargar-juego.mjs --juego demo|ensayo-1|ensayo-2|video|reserva [--dry-run]
+//   node scripts/demo/cargar-juego.mjs --juego <juego> --solo flete [--dry-run]
 //   opciones: --api <url> (producción por defecto) --assets <dir> --salida <dir>
 //
 // --dry-run no hace ningún request ni escribe nada: valida e imprime el plan.
@@ -26,13 +27,14 @@ import {
   parsearArgs,
   passwordDelJuego,
 } from './comun.mjs';
-import { CATEGORIAS } from './datos.mjs';
+import { CATEGORIAS, PEDIDO_FLETE } from './datos.mjs';
 import {
   claveCredencial,
   describir,
   emailDe,
   personajesDe,
   planEscenografia,
+  planFlete,
   planJuego,
   producidas,
   resolver,
@@ -47,14 +49,17 @@ function opciones() {
   const o = parsearArgs(
     process.argv.slice(2),
     ['escenografia', 'dry-run'],
-    ['juego', 'api', 'assets', 'salida'],
+    ['juego', 'api', 'assets', 'salida', 'solo'],
   );
   if (!o.escenografia === !o.juego)
     throw new Error('Indicá --escenografia o --juego <nombre> (uno solo)');
+  if (o.solo !== undefined && (o.solo !== 'flete' || !o.juego))
+    throw new Error('--solo solo admite "flete", y con --juego <nombre>');
   const juego = o.escenografia ? 'escenografia' : o.juego;
   configDe(juego);
   return {
     juego,
+    solo: o.solo ?? null,
     dryRun: !!o['dry-run'],
     api: (o.api ?? process.env.DEMO_API_URL ?? API_POR_DEFECTO).replace(
       /\/$/,
@@ -105,8 +110,94 @@ function revisarAssets(pasos, assets) {
   return { faltan, grandes };
 }
 
+/**
+ * J-05: --solo flete, para un juego ya cargado. Idempotente: si Lucía ya tiene
+ * un pedido con ese título no crea otro (si le falta la foto, solo la sube).
+ * Guarda pedido.flete en el ctx de ..\demo-juegos\<juego>.json.
+ */
+async function cargarSoloFlete(o) {
+  const f = PEDIDO_FLETE;
+  const archivoSalida = path.join(o.salida, `${o.juego}.json`);
+  console.log(
+    `\n=== Carga Tanda J · ${o.juego} · solo flete · ${o.dryRun ? 'DRY RUN (sin requests)' : 'CARGA REAL'} ===`,
+  );
+  console.log(`API: ${o.api}\nSalida: ${archivoSalida}`);
+  if (!fs.existsSync(archivoSalida))
+    throw new Error(`Falta ${archivoSalida}: el juego no está cargado`);
+  const salida = JSON.parse(fs.readFileSync(archivoSalida, 'utf8'));
+  if (salida.estado !== 'completo')
+    throw new Error(`${archivoSalida} no está completo (estado ${salida.estado})`);
+  const pasos = planFlete();
+  const errores = validarPlan([
+    { tipo: 'registro', actor: f.cliente, cuerpo: {} },
+    ...pasos,
+  ]);
+  console.log(`Cuenta: ${f.cliente} ${salida.cuentas[f.cliente].email}\n\nPlan:`);
+  pasos.forEach((p, i) =>
+    console.log(`  ${String(i + 1).padStart(3)} ${describir(p, o.juego)}`),
+  );
+  console.log(
+    '  (antes: GET /orders/mine de Lucía; si ya está "Flete de un sillón", no se crea otro)',
+  );
+  const { faltan, grandes } = revisarAssets(pasos, o.assets);
+  if (errores.length || faltan.length || grandes.length) {
+    console.log(
+      `\nERRORES:\n  ${[...errores, ...faltan.map((x) => `falta ${x.archivo}`), ...grandes.map((g) => `${g} pesa más de 5 MB`)].join('\n  ')}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  console.log('\nPlan válido.');
+  if (o.dryRun) {
+    console.log('DRY RUN: no se hizo ningún request ni se escribió nada.');
+    return;
+  }
+
+  const api = crearApi(o.api);
+  const password = passwordDelJuego(claveCredencial(o.juego), { crear: false });
+  await api.login(f.cliente, salida.cuentas[f.cliente].email, password);
+  const mios = await api.como(f.cliente, 'GET', '/orders/mine');
+  const lista = Array.isArray(mios) ? mios : (mios?.items ?? mios?.data ?? []);
+  const previos = lista.filter((p) => p.titulo === f.titulo);
+  if (previos.length > 1)
+    throw new Error(
+      `Lucía ya tiene ${previos.length} pedidos "${f.titulo}": revisalo a mano`,
+    );
+  let id = previos[0]?.id;
+  if (id) console.log(`  = ya existe "${f.titulo}" (${id}): no se crea otro`);
+  else {
+    const ctx = {};
+    for (const c of await api.pedir('GET', '/categories'))
+      ctx[`cat:${c.nombre}`] = c.id;
+    const crear = pasos[0];
+    const r = await api.como(f.cliente, 'POST', crear.ruta, {
+      json: resolver(crear.cuerpo, ctx),
+    });
+    id = r.id;
+    console.log(`  ✓ ${describir(crear, o.juego)} → ${id}`);
+  }
+  salida.ctx[`pedido.${f.clave}`] = id;
+  salida.flete = { pedidoId: id, actualizadoEn: new Date().toISOString() };
+  fs.writeFileSync(archivoSalida, JSON.stringify(salida, null, 2));
+
+  const pedido = await api.como(f.cliente, 'GET', `/orders/${id}`);
+  const fotos = Array.isArray(pedido.fotos) ? pedido.fotos.length : 0;
+  if (fotos > 0) console.log(`  = ya tiene ${fotos} foto(s): no se sube otra`);
+  else {
+    const subida = pasos[1];
+    await api.como(f.cliente, 'POST', `/orders/${id}/fotos`, {
+      form: formConArchivo(buscarArchivo(o.assets, subida.archivo)),
+    });
+    console.log(`  ✓ ${describir(subida, o.juego).replace(`{pedido.${f.clave}}`, id)}`);
+  }
+  console.log(
+    `\nListo: flete en ${o.juego}. Siguiente: node scripts/demo/verificar-juego.mjs --juego ${o.juego}`,
+  );
+}
+
 async function main() {
   const o = opciones();
+  if (o.solo === 'flete') return cargarSoloFlete(o);
   const pasos = o.juego === 'escenografia' ? planEscenografia() : planJuego();
   const esc =
     o.juego === 'escenografia'

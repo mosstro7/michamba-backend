@@ -859,10 +859,37 @@ export const REPORTE_JUEGO = {
   motivo: 'Me pidió pagar por fuera de la plataforma.',
 };
 
+/**
+ * J-05: el pedido "que no corresponde" de cada juego, para la sección del
+ * admin (le quita la foto y lo da de baja en vivo). Lucía lo crea al final de
+ * la carga; ABIERTO y sin propuestas. Mudanzas no es oficio de ningún
+ * protagonista, así que no aparece en sus feeds ni mueve los rangos. La foto
+ * (patente inventada ZZ 999 ZZ) la genera generar-assets.py.
+ */
+export const PEDIDO_FLETE = {
+  clave: 'flete',
+  cliente: 'lucia',
+  categoria: 'Mudanzas',
+  tipoTrabajo: 'Flete de pocos muebles',
+  titulo: 'Flete de un sillón',
+  descripcion:
+    'Necesito llevar un sillón de dos cuerpos a Palermo. Llamame al 11 5555-0000 o escribime por WhatsApp.',
+  foto: 'flete',
+};
+
+/**
+ * Ofertas que se hacen en vivo durante el guion (no se cargan): tienen que
+ * caer dentro del rango que muestra la app (lo chequea plan.test.mjs).
+ */
+export const OFERTAS_EN_VIVO = [
+  { pedido: 'D2', esp: 'martin', precio: 34000 },
+  { pedido: 'acto1', esp: 'alberto', precio: 23000 },
+];
+
 /** Fotos de pedidos que espera el script en ..\demo-assets\pedidos\<nombre>.(jpg|jpeg|png|webp). */
 export const FOTOS_PEDIDOS = [
   ...new Set(
-    [...PEDIDOS_ESCENOGRAFIA, ...PEDIDOS_DEMO]
+    [...PEDIDOS_ESCENOGRAFIA, ...PEDIDOS_DEMO, PEDIDO_FLETE]
       .map((p) => p.foto)
       .filter(Boolean),
   ),

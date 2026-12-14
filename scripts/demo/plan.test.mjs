@@ -8,6 +8,7 @@ import {
   FOTOS_PEDIDOS,
   HISTORICO_PRECIOS,
   JUEGOS,
+  OFERTAS_EN_VIVO,
   PEDIDOS_DEMO,
   PEDIDOS_ESCENOGRAFIA,
   PERSONAJES_ESCENOGRAFIA,
@@ -23,6 +24,7 @@ import {
   claveCredencial,
   emailDe,
   planEscenografia,
+  planFlete,
   planJuego,
   producidas,
   referencias,
@@ -243,6 +245,7 @@ test('fotos de pedidos esperadas y documentos: los de Martín quedan pendientes'
   assert.deepEqual(FOTOS_PEDIDOS.sort(), [
     'aire',
     'enchufe',
+    'flete',
     'flexible',
     'mesa',
     'pared',
@@ -447,6 +450,71 @@ test('rango por tipo: el de la propuesta, y la oferta de la demo adentro con 0 a
       );
     }
   }
+});
+
+// ------------------------------------------------ J-05: flete y reserva
+
+test('flete: al final del juego, de Lucía, Mudanzas, con foto obligatoria y sin propuestas', () => {
+  const pasos = planJuego();
+  const cola = pasos.slice(-2);
+  assert.deepEqual(cola, planFlete());
+  const [crear, foto] = cola;
+  assert.equal(crear.actor, 'lucia');
+  assert.equal(PERSONAJES_JUEGO.lucia.rol, 'CLIENTE');
+  assert.deepEqual(crear.cuerpo, {
+    titulo: 'Flete de un sillón',
+    descripcion:
+      'Necesito llevar un sillón de dos cuerpos a Palermo. Llamame al 11 5555-0000 o escribime por WhatsApp.',
+    categoriaId: '{cat:Mudanzas}',
+    barrio: PERSONAJES_JUEGO.lucia.barrio,
+    tipoTrabajo: 'Flete de pocos muebles',
+  });
+  assert.equal(foto.ruta, '/orders/{pedido.flete}/fotos');
+  assert.equal(foto.archivo, 'pedidos/flete');
+  assert.equal(foto.opcional, false);
+  // Nadie más toca el pedido: solo su foto lo referencia (sin propuestas ni chat).
+  assert.deepEqual(
+    pasos.filter((p) => referencias([p.ruta, p.cuerpo]).includes('pedido.flete')),
+    [foto],
+  );
+  for (const p of Object.values(PERSONAJES_JUEGO))
+    assert.ok(!(p.oficios ?? []).includes('Mudanzas'));
+  assert.deepEqual(validarPlan([{ tipo: 'registro', actor: 'lucia', cuerpo: {} }, ...planFlete()]), []);
+});
+
+test('rangos hoy (escenografía + 5 juegos) y en la defensa (escenografía + demo + reserva): las ofertas del guion quedan adentro', () => {
+  const historico = (tipo) =>
+    HISTORICO_PRECIOS.filter((h) => h.tipoTrabajo === tipo).flatMap((h) =>
+      h.ofertas.map((o) => o.precio),
+    );
+  const escenarios = { hoy: 5, defensa: 2 };
+  const enVivo = (pedido) =>
+    OFERTAS_EN_VIVO.filter((o) => o.pedido === pedido).map((o) => o.precio);
+  for (const [nombre, juegos] of Object.entries(escenarios)) {
+    for (const d of PEDIDOS_DEMO) {
+      const base = [
+        ...historico(d.tipoTrabajo),
+        ...Array(juegos).fill(d.propuesta.precio),
+      ];
+      const guion = [d.propuesta.precio, ...enVivo(d.clave)];
+      // Antes y después de que entren las ofertas en vivo.
+      for (const muestra of [base, [...base, ...enVivo(d.clave)]]) {
+        const r = rangoDe(muestra);
+        for (const precio of guion)
+          assert.ok(
+            precio >= r.desde && precio <= r.hasta,
+            `${nombre} ${d.clave}: ${precio} fuera de ${r.desde}-${r.hasta}`,
+          );
+      }
+    }
+    // Acto 1: solo el histórico (el pedido se crea en vivo); sigue en 20.800-25.300.
+    const r1 = rangoDe(historico(ACTO_1.tipoTrabajo));
+    assert.deepEqual([r1.desde, r1.hasta], [20800, 25300], nombre);
+    for (const precio of enVivo('acto1'))
+      assert.ok(precio >= r1.desde && precio <= r1.hasta, `${nombre} acto 1: ${precio}`);
+  }
+  assert.deepEqual(enVivo('D2'), [34000]);
+  assert.deepEqual(enVivo('acto1'), [23000]);
 });
 
 test('generarPassword cumple el registro (8-72, al menos una letra y un número)', () => {
