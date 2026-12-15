@@ -24,6 +24,11 @@ import {
 } from './solicitudes-vista';
 import { registroAuditoria } from '../auditoria/auditoria';
 import { aplicarPlan } from '../admin/plan';
+import {
+  asentarSiVencio,
+  PERFIL_PLAN_SELECT,
+  planEfectivo,
+} from '../planes/plan-efectivo';
 
 const MENSAJE_PENDIENTE: Record<TipoSolicitud, string> = {
   CAMBIO_RUBRO_PEDIDO:
@@ -165,11 +170,15 @@ export class SolicitudesService {
     }
     const planPropuesto = dto.plan!;
     // Sin fila de perfil = GRATUITO, mismo criterio que calcularCupo.
+    // Tanda K: con el plan efectivo. Un Premium cancelado pero vigente sigue
+    // dando PLAN_YA_ACTIVO (el front ofrece "Reanudar"); uno vencido puede
+    // pedir de nuevo, y su vencimiento se asienta antes.
+    await asentarSiVencio(this.prisma, userId);
     const perfil = await this.prisma.perfilEspecialista.findUnique({
       where: { usuarioId: userId },
-      select: { plan: true },
+      select: PERFIL_PLAN_SELECT,
     });
-    const planActual = perfil?.plan ?? Plan.GRATUITO;
+    const planActual = planEfectivo(perfil);
     if (planActual === planPropuesto) {
       throw new ConflictException({
         statusCode: 409,

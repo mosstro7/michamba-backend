@@ -3,7 +3,6 @@ import {
   DesenlaceTrabajo,
   DireccionCalificacion,
   EstadoPropuesta,
-  Plan,
   Prisma,
   Rol,
 } from '@prisma/client';
@@ -11,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
 import { redondear1, Reputacion } from '../calificaciones/reputacion';
 import { OFICIOS_SELECT } from '../users/usuario-publico';
+import { estadoPremium, PERFIL_PLAN_SELECT } from '../planes/plan-efectivo';
 
 const PERSONA_SELECT = {
   id: true,
@@ -73,7 +73,7 @@ export class AdminFichaService {
         createdAt: true,
         perfil: {
           select: {
-            plan: true,
+            ...PERFIL_PLAN_SELECT,
             docVerificado: true,
             especialidad: true,
             experiencia: true,
@@ -100,9 +100,21 @@ export class AdminFichaService {
           : Promise.resolve({}),
     ]);
 
+    // Tanda K: plan efectivo (sin asentar: es una lectura), con el estado del
+    // Premium; mismos campos que GET /admin/usuarios, más el objeto `premium`.
+    const premium = esEspecialista ? estadoPremium(perfil, new Date()) : null;
     return {
       ...datos,
-      plan: esEspecialista ? (perfil?.plan ?? Plan.GRATUITO) : null,
+      plan: premium?.plan ?? null,
+      premiumCancelado: premium?.cancelado ?? false,
+      premiumHasta: premium?.cancelado ? premium.premiumHasta : null,
+      premium: premium && {
+        premiumDesde: premium.premiumDesde,
+        cancelado: premium.cancelado,
+        canceladoEn: premium.canceladoEn,
+        premiumHasta: premium.premiumHasta,
+        proximaRenovacion: premium.proximaRenovacion,
+      },
       // Mismo criterio que GET /admin/usuarios.
       ultimaActividad: actividad._max.createdAt ?? usuario.createdAt,
       ...detalle,

@@ -70,6 +70,8 @@ const crear = () => {
     perfilEspecialista: {
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'perf1' }),
+      // Tanda K: asentarVencimiento; por defecto no hay nada vencido.
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     usuario: {
       findUnique: jest
@@ -527,6 +529,59 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
     expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
   });
 
+  it('Tanda K: crear con un Premium cancelado pero vigente → 409 PLAN_YA_ACTIVO', async () => {
+    const { prisma, service } = crear();
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: Plan.PREMIUM,
+      premiumDesde: new Date(Date.now() - 20 * 86400000),
+      premiumCanceladoEn: new Date(Date.now() - 86400000),
+      premiumHasta: new Date(Date.now() + 10 * 86400000),
+    });
+
+    const e = await capturar(
+      service.crear('esp1', Rol.ESPECIALISTA, {
+        tipo: PLAN,
+        plan: Plan.PREMIUM,
+      }),
+    );
+
+    expect(e.getResponse()).toMatchObject({ code: 'PLAN_YA_ACTIVO' });
+    expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
+  });
+
+  it('Tanda K: crear con un Premium vencido (sin asentar) se puede, y asienta el vencimiento', async () => {
+    const { prisma, service } = crear();
+    const fin = new Date(Date.now() - 86400000);
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: Plan.PREMIUM,
+      premiumDesde: new Date(Date.now() - 40 * 86400000),
+      premiumCanceladoEn: new Date(Date.now() - 20 * 86400000),
+      premiumHasta: fin,
+    });
+    prisma.perfilEspecialista.updateManyAndReturn.mockResolvedValueOnce([
+      { premiumHasta: fin },
+    ]);
+
+    await service.crear('esp1', Rol.ESPECIALISTA, {
+      tipo: PLAN,
+      plan: Plan.PREMIUM,
+    });
+
+    expect(prisma.solicitudCambio.create).toHaveBeenCalled();
+    const acciones = prisma.registroAuditoria.create.mock.calls.map(
+      ([a]: [{ data: { accion: string; metadata: unknown } }]) => a.data,
+    );
+    expect(acciones).toEqual([
+      expect.objectContaining({ accion: 'PLAN_VENCIDO', actorId: null }),
+      expect.objectContaining({
+        accion: 'SOLICITUD_CREADA',
+        metadata: expect.objectContaining({
+          plan: { de: Plan.GRATUITO, a: Plan.PREMIUM },
+        }),
+      }),
+    ]);
+  });
+
   it('crear: un CLIENTE no puede (403)', async () => {
     const { service } = crear();
     await expect(
@@ -581,10 +636,16 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
 
     await service.aprobar('adm1', 'sol1');
 
+    // Tanda K: aprobar el pase empieza un período nuevo desde ahora.
+    const fechas = {
+      premiumDesde: expect.any(Date),
+      premiumCanceladoEn: null,
+      premiumHasta: null,
+    };
     expect(prisma.perfilEspecialista.upsert).toHaveBeenCalledWith({
       where: { usuarioId: 'esp1' },
-      create: { usuarioId: 'esp1', plan: Plan.PREMIUM },
-      update: { plan: Plan.PREMIUM },
+      create: { usuarioId: 'esp1', plan: Plan.PREMIUM, ...fechas },
+      update: { plan: Plan.PREMIUM, ...fechas },
       select: { usuarioId: true, plan: true },
     });
     expect(registros(prisma)).toEqual([

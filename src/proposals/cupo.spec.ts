@@ -6,22 +6,42 @@ const AHORA = new Date('2026-11-28T12:00:00.000Z');
 
 type Fila = { createdAt: Date; estado?: string; desenlace?: string | null };
 type WhereCupo = {
-  createdAt: { gt: Date };
+  createdAt: { gt?: Date; gte?: Date };
   NOT?: { estado: string; desenlace: null };
 };
+
+type PerfilFalso = {
+  plan: Plan;
+  premiumDesde?: Date | null;
+  premiumCanceladoEn?: Date | null;
+  premiumHasta?: Date | null;
+};
+
+const dentroDe = (f: Fila, c: WhereCupo['createdAt']) =>
+  c.gte ? f.createdAt >= c.gte : f.createdAt > c.gt!;
 
 /**
  * Prisma falso: filtra las propuestas con el where que arma calcularCupo
  * (ventana y, desde la Tanda P, el NOT de las CANCELADA sin desenlace). Una
- * fecha suelta es una propuesta PENDIENTE.
+ * fecha suelta es una propuesta PENDIENTE. El perfil puede ser un plan suelto
+ * o, desde la Tanda K, el perfil con las fechas de Premium.
  */
-function prismaFalso(plan: Plan | null, propuestas: (Date | Fila)[]) {
+function prismaFalso(plan: Plan | PerfilFalso | null, propuestas: (Date | Fila)[]) {
+  const perfil =
+    plan === null
+      ? null
+      : {
+          premiumDesde: null,
+          premiumCanceladoEn: null,
+          premiumHasta: null,
+          ...(typeof plan === 'string' ? { plan } : plan),
+        };
   const filas: Fila[] = propuestas.map((p) =>
     p instanceof Date ? { createdAt: p, estado: 'PENDIENTE', desenlace: null } : p,
   );
   const enVentana = (where: WhereCupo) =>
     filas
-      .filter((f) => f.createdAt > where.createdAt.gt)
+      .filter((f) => dentroDe(f, where.createdAt))
       .filter(
         (f) =>
           !where.NOT ||
@@ -31,7 +51,7 @@ function prismaFalso(plan: Plan | null, propuestas: (Date | Fila)[]) {
       .sort((a, b) => a.getTime() - b.getTime());
   return {
     perfilEspecialista: {
-      findUnique: jest.fn().mockResolvedValue(plan === null ? null : { plan }),
+      findUnique: jest.fn().mockResolvedValue(perfil),
     },
     propuesta: {
       count: jest.fn(({ where }) => Promise.resolve(enVentana(where).length)),
@@ -110,6 +130,72 @@ describe('calcularCupo', () => {
     const fechas = [1, 2, 3, 4, 5, 6, 7].map(haceDias);
     const cupo = await calcularCupo(prismaFalso(Plan.PREMIUM, fechas) as never, 'esp', AHORA);
     expect(cupo).toEqual({ plan: Plan.PREMIUM, usadas: 7, limite: null, proximaLiberacion: null });
+  });
+
+  describe('Tanda K: plan efectivo y opción B', () => {
+    const siete = [1, 2, 3, 4, 5, 6, 7].map(haceDias);
+
+    it('Premium cancelado y vigente: sigue sin límite', async () => {
+      const perfil = {
+        plan: Plan.PREMIUM,
+        premiumDesde: haceDias(20),
+        premiumCanceladoEn: haceDias(2),
+        premiumHasta: new Date(AHORA.getTime() + 10 * DIA),
+      };
+      const cupo = await calcularCupo(prismaFalso(perfil, siete) as never, 'esp', AHORA);
+      expect(cupo).toEqual({ plan: Plan.PREMIUM, usadas: 7, limite: null, proximaLiberacion: null });
+    });
+
+    it('vencido aunque la base diga PREMIUM: tiene límite (no se puede saltar)', async () => {
+      // Venció hace 10 días y mandó 6 propuestas después: está bloqueado.
+      const perfil = {
+        plan: Plan.PREMIUM,
+        premiumDesde: haceDias(40),
+        premiumCanceladoEn: haceDias(25),
+        premiumHasta: haceDias(10),
+      };
+      const fechas = [20, 15, 9, 8, 7, 6, 5, 4].map(haceDias);
+      const cupo = await calcularCupo(prismaFalso(perfil, fechas) as never, 'esp', AHORA);
+      expect(cupo.plan).toBe(Plan.GRATUITO);
+      expect(cupo.limite).toBe(5);
+      expect(cupo.usadas).toBe(6);
+      // Tienen que vencer 2: la segunda más vieja desde el fin es la de hace 8 días.
+      expect(cupo.proximaLiberacion).toEqual(new Date(haceDias(8).getTime() + 30 * DIA));
+    });
+
+    it('opción B: la ventana arranca en premiumHasta, no 30 días atrás', async () => {
+      // 20 propuestas de cuando era Premium; terminó hace 3 días; después mandó 1.
+      const deCuandoEraPremium = Array.from({ length: 20 }, (_, i) => haceDias(4 + i * 0.5));
+      const ex = { plan: Plan.GRATUITO, premiumHasta: haceDias(3) };
+      const prisma = prismaFalso(ex, [...deCuandoEraPremium, haceDias(1)]);
+      const cupo = await calcularCupo(prisma as never, 'esp', AHORA);
+      expect(cupo).toEqual({ plan: Plan.GRATUITO, usadas: 1, limite: 5, proximaLiberacion: null });
+      expect(prisma.propuesta.count.mock.calls[0][0].where.createdAt).toEqual({
+        gte: haceDias(3),
+      });
+    });
+
+    it('opción B: si el Premium terminó hace más de 30 días, vale la ventana de siempre', async () => {
+      const ex = { plan: Plan.GRATUITO, premiumHasta: haceDias(45) };
+      const prisma = prismaFalso(ex, [haceDias(31), haceDias(10)]);
+      const cupo = await calcularCupo(prisma as never, 'esp', AHORA);
+      expect(cupo.usadas).toBe(1);
+      expect(prisma.propuesta.count.mock.calls[0][0].where.createdAt).toEqual({
+        gt: haceDias(30),
+      });
+    });
+
+    it('opción B también para el vencido sin asentar: cuenta desde premiumHasta', async () => {
+      const perfil = {
+        plan: Plan.PREMIUM,
+        premiumDesde: haceDias(40),
+        premiumCanceladoEn: haceDias(25),
+        premiumHasta: haceDias(2),
+      };
+      const cupo = await calcularCupo(prismaFalso(perfil, siete) as never, 'esp', AHORA);
+      // Cuentan la de hace 1 día y la del instante exacto del fin (gte).
+      expect(cupo).toEqual({ plan: Plan.GRATUITO, usadas: 2, limite: 5, proximaLiberacion: null });
+    });
   });
 });
 

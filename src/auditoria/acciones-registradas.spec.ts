@@ -668,6 +668,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
         prismaFalso({
           'usuario.findUnique': { rol: Rol.ESPECIALISTA },
           'perfilEspecialista.findUnique': null,
+          'perfilEspecialista.updateManyAndReturn': [],
           'perfilEspecialista.upsert': {
             usuarioId: 'esp1',
             plan: Plan.PREMIUM,
@@ -695,6 +696,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
           'solicitudCambio.findUnique': vista,
           'solicitudCambio.updateMany': { count: 1 },
           'perfilEspecialista.findUnique': null,
+          'perfilEspecialista.updateManyAndReturn': [],
           'perfilEspecialista.upsert': {
             usuarioId: 'esp1',
             plan: Plan.PREMIUM,

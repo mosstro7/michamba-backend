@@ -201,6 +201,68 @@ describe('AdminFichaService.ficha', () => {
     expect(prisma.pedido.findMany).not.toHaveBeenCalled();
   });
 
+  it('Tanda K: ESPECIALISTA con Premium cancelado: plan efectivo, premiumCancelado, premiumHasta y el objeto premium', async () => {
+    const desde = new Date('2026-12-13T23:28:39.515Z');
+    const cancelo = new Date('2026-12-14T10:00:00Z');
+    const fin = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    const perfil = {
+      plan: 'PREMIUM',
+      premiumDesde: desde,
+      premiumCanceladoEn: cancelo,
+      premiumHasta: fin,
+      docVerificado: true,
+      especialidad: null,
+      experiencia: null,
+      descripcion: null,
+      categorias: [],
+    };
+    const { prisma, service } = crear(base(Rol.ESPECIALISTA, perfil));
+    prisma.perfilEspecialista.findUnique.mockResolvedValue(perfil);
+
+    const f = await service.ficha('u1');
+
+    expect(f).toMatchObject({
+      plan: 'PREMIUM',
+      premiumCancelado: true,
+      premiumHasta: fin,
+      premium: {
+        premiumDesde: desde,
+        cancelado: true,
+        canceladoEn: cancelo,
+        premiumHasta: fin,
+        proximaRenovacion: null,
+      },
+      cupo: { limite: null }, // sigue sin límite hasta el fin
+    });
+  });
+
+  it('Tanda K: ESPECIALISTA vencido sin asentar: GRATUITO en la ficha y en el cupo', async () => {
+    const fin = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const perfil = {
+      plan: 'PREMIUM',
+      premiumDesde: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
+      premiumCanceladoEn: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000),
+      premiumHasta: fin,
+      docVerificado: false,
+      especialidad: null,
+      experiencia: null,
+      descripcion: null,
+      categorias: [],
+    };
+    const { prisma, service } = crear(base(Rol.ESPECIALISTA, perfil));
+    prisma.perfilEspecialista.findUnique.mockResolvedValue(perfil);
+
+    const f = await service.ficha('u1');
+
+    expect(f).toMatchObject({
+      plan: 'GRATUITO',
+      premiumCancelado: false,
+      premiumHasta: null,
+      premium: { cancelado: false, premiumHasta: fin, proximaRenovacion: null },
+      cupo: { limite: 5 },
+    });
+  });
+
   it('ESPECIALISTA sin perfil: GRATUITO, sin oficios ni verificación', async () => {
     const { service } = crear(base(Rol.ESPECIALISTA));
     const f = await service.ficha('u1');
@@ -210,7 +272,7 @@ describe('AdminFichaService.ficha', () => {
   it('ADMIN: solo los datos base', async () => {
     const { prisma, service } = crear(base(Rol.ADMIN));
     const f = await service.ficha('u1');
-    expect(f).toMatchObject({ rol: 'ADMIN', plan: null });
+    expect(f).toMatchObject({ rol: 'ADMIN', plan: null, premium: null });
     expect(f).not.toHaveProperty('pedidos');
     expect(f).not.toHaveProperty('oficios');
     expect(prisma.calificacion.findMany).not.toHaveBeenCalled();

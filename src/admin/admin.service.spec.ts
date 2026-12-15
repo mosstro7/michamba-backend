@@ -22,6 +22,8 @@ const crear = (
       upsert: jest.fn(({ where, update }) =>
         Promise.resolve({ usuarioId: where.usuarioId, plan: update.plan }),
       ),
+      // Tanda K: asentarVencimiento; por defecto no hay nada vencido.
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     solicitudCambio: {
@@ -225,6 +227,132 @@ describe('AdminService.updatePlan', () => {
 
     expect(prisma.perfilEspecialista.upsert).toHaveBeenCalled();
     expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+  });
+
+  describe('Tanda K: período y cancelación', () => {
+    const DIA = 24 * 60 * 60 * 1000;
+    const canceladoVigente = () => ({
+      plan: Plan.PREMIUM,
+      premiumDesde: new Date(Date.now() - 20 * DIA),
+      premiumCanceladoEn: new Date(Date.now() - 2 * DIA),
+      premiumHasta: new Date(Date.now() + 10 * DIA),
+    });
+    const datosUpsert = (prisma: ReturnType<typeof crear>['prisma']) =>
+      prisma.perfilEspecialista.upsert.mock.calls[0][0].update;
+
+    it('a PREMIUM desde GRATUITO: premiumDesde nuevo, sin cancelación', async () => {
+      const { prisma, service } = crear(ESPECIALISTA);
+      prisma.perfilEspecialista.findUnique.mockResolvedValue({
+        plan: Plan.GRATUITO,
+        premiumDesde: null,
+        premiumCanceladoEn: null,
+        premiumHasta: new Date(Date.now() - 50 * DIA), // fue Premium hace tiempo
+      });
+
+      await service.updatePlan('adm1', 'u1', Plan.PREMIUM);
+
+      const update = datosUpsert(prisma);
+      expect(update.plan).toBe(Plan.PREMIUM);
+      expect(update.premiumDesde).toBeInstanceOf(Date);
+      expect(update.premiumCanceladoEn).toBeNull();
+      expect(update.premiumHasta).toBeNull();
+      expect(datosRegistro(prisma)[0].metadata).not.toHaveProperty(
+        'cancelacionLimpiada',
+      );
+    });
+
+    it('a PREMIUM a un PREMIUM cancelado: cuenta como cambio y limpia la cancelación', async () => {
+      const { prisma, service } = crear(ESPECIALISTA);
+      const antes = canceladoVigente();
+      prisma.perfilEspecialista.findUnique.mockResolvedValue(antes);
+
+      await service.updatePlan('adm1', 'u1', Plan.PREMIUM);
+
+      const update = datosUpsert(prisma);
+      expect(update.premiumDesde.getTime()).toBeGreaterThan(
+        antes.premiumDesde.getTime(),
+      );
+      expect(update.premiumCanceladoEn).toBeNull();
+      expect(update.premiumHasta).toBeNull();
+      expect(datosRegistro(prisma)).toEqual([
+        expect.objectContaining({
+          accion: 'PLAN_CAMBIADO',
+          metadata: {
+            de: Plan.PREMIUM,
+            a: Plan.PREMIUM,
+            cancelacionLimpiada: true,
+            solicitudPlanCancelada: null,
+          },
+        }),
+      ]);
+    });
+
+    it('a GRATUITO a un PREMIUM cancelado: limpia la cancelación y guarda premiumHasta = ahora', async () => {
+      const { prisma, service } = crear(ESPECIALISTA);
+      prisma.perfilEspecialista.findUnique.mockResolvedValue(
+        canceladoVigente(),
+      );
+      const antes = Date.now();
+
+      await service.updatePlan('adm1', 'u1', Plan.GRATUITO);
+
+      const update = datosUpsert(prisma);
+      expect(update.plan).toBe(Plan.GRATUITO);
+      expect(update.premiumCanceladoEn).toBeNull();
+      expect(update.premiumHasta.getTime()).toBeGreaterThanOrEqual(antes);
+      expect(update.premiumHasta.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(datosRegistro(prisma)[0].metadata).toEqual({
+        de: Plan.PREMIUM,
+        a: Plan.GRATUITO,
+        cancelacionLimpiada: true,
+        solicitudPlanCancelada: null,
+      });
+    });
+
+    it('a PREMIUM a un PREMIUM activo: no es un cambio y no registra', async () => {
+      const { prisma, service } = crear(ESPECIALISTA);
+      prisma.perfilEspecialista.findUnique.mockResolvedValue({
+        plan: Plan.PREMIUM,
+        premiumDesde: new Date(Date.now() - 5 * DIA),
+        premiumCanceladoEn: null,
+        premiumHasta: null,
+      });
+
+      await service.updatePlan('adm1', 'u1', Plan.PREMIUM);
+
+      expect(datosUpsert(prisma)).toEqual({ plan: Plan.PREMIUM });
+      expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+    });
+
+    it('un vencido sin asentar se asienta antes (PLAN_VENCIDO) y pasar a GRATUITO ya no es cambio', async () => {
+      const { prisma, service } = crear(ESPECIALISTA);
+      const fin = new Date(Date.now() - DIA);
+      // El UPDATE condicional lo pasa a GRATUITO; después se lee ya asentado.
+      prisma.perfilEspecialista.updateManyAndReturn.mockResolvedValueOnce([
+        { premiumHasta: fin },
+      ]);
+      prisma.perfilEspecialista.findUnique.mockResolvedValue({
+        plan: Plan.GRATUITO,
+        premiumDesde: new Date(Date.now() - 40 * DIA),
+        premiumCanceladoEn: null,
+        premiumHasta: fin,
+      });
+
+      await service.updatePlan('adm1', 'u1', Plan.GRATUITO);
+
+      expect(datosRegistro(prisma)).toEqual([
+        expect.objectContaining({
+          accion: 'PLAN_VENCIDO',
+          actorId: null,
+          metadata: {
+            de: 'PREMIUM',
+            a: 'GRATUITO',
+            premiumHasta: fin.toISOString(),
+          },
+        }),
+      ]);
+      expect(prisma.solicitudCambio.updateManyAndReturn).not.toHaveBeenCalled();
+    });
   });
 });
 

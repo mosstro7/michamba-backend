@@ -13,6 +13,12 @@ import { NOTIFICATION_NEW_EVENT } from '../notifications/notifications.service';
 import { TipoNotificacion } from '../notifications/notification-types';
 import { aplicarPlan, cancelarSolicitudPlanPendiente } from './plan';
 import { OFICIOS_SELECT } from '../users/usuario-publico';
+import {
+  asentarVencimiento,
+  PERFIL_PLAN_SELECT,
+  planEfectivo,
+  premiumCancelado,
+} from '../planes/plan-efectivo';
 
 @Injectable()
 export class AdminService {
@@ -40,10 +46,13 @@ export class AdminService {
         rol: true,
         activo: true,
         createdAt: true,
-        perfil: { select: { plan: true, categorias: OFICIOS_SELECT } },
+        perfil: {
+          select: { ...PERFIL_PLAN_SELECT, categorias: OFICIOS_SELECT },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
+    const ahora = new Date();
     const actividad = await this.prisma.registroAuditoria.groupBy({
       by: ['actorId'],
       where: { actorId: { in: usuarios.map((u) => u.id) } },
@@ -53,11 +62,16 @@ export class AdminService {
       actividad.map((a) => [a.actorId, a._max.createdAt]),
     );
     // Sin fila de PerfilEspecialista = GRATUITO, mismo criterio que calcularCupo.
+    // Tanda K: el plan EFECTIVO, calculado en memoria (un GET de lista no
+    // asienta vencimientos), y si el Premium está cancelado, hasta cuándo.
     return usuarios.map(({ perfil, ...u }) => {
       const esEspecialista = u.rol === Rol.ESPECIALISTA;
+      const cancelado = esEspecialista && premiumCancelado(perfil, ahora);
       return {
         ...u,
-        plan: esEspecialista ? (perfil?.plan ?? Plan.GRATUITO) : null,
+        plan: esEspecialista ? planEfectivo(perfil, ahora) : null,
+        premiumCancelado: cancelado,
+        premiumHasta: cancelado ? perfil!.premiumHasta : null,
         oficios: esEspecialista
           ? (perfil?.categorias.map((c) => c.categoria) ?? [])
           : [],
@@ -179,21 +193,32 @@ export class AdminService {
       throw new BadRequestException('Solo los especialistas tienen plan');
 
     return this.prisma.$transaction(async (tx) => {
-      // El plan anterior se lee dentro de la transacción (en aplicarPlan).
+      const ahora = new Date();
+      // El plan anterior se lee dentro de la transacción, con el vencimiento
+      // ya asentado (Tanda K), igual que en aplicarPlan.
+      await asentarVencimiento(tx, id, ahora);
       const anterior = await tx.perfilEspecialista.findUnique({
         where: { usuarioId: id },
-        select: { plan: true },
+        select: PERFIL_PLAN_SELECT,
       });
       // Tanda Q: si el plan cambia de verdad, la solicitud CAMBIO_PLAN
       // pendiente pierde sentido y se cancela sola en la misma transacción.
       // Va como efecto en la metadata de PLAN_CAMBIADO (un registro por acción).
-      const cambia = (anterior?.plan ?? Plan.GRATUITO) !== plan;
+      // Tanda K: limpiar una cancelación también es un cambio.
+      const cambia =
+        planEfectivo(anterior, ahora) !== plan ||
+        premiumCancelado(anterior, ahora);
       const canceladas = cambia
         ? await cancelarSolicitudPlanPendiente(tx, id)
         : [];
-      const r = await aplicarPlan(tx, adminId, id, plan, {
-        solicitudPlanCancelada: canceladas[0]?.id ?? null,
-      });
+      const r = await aplicarPlan(
+        tx,
+        adminId,
+        id,
+        plan,
+        { solicitudPlanCancelada: canceladas[0]?.id ?? null },
+        ahora,
+      );
       return {
         id: r.id,
         plan: r.plan,
