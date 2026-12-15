@@ -88,6 +88,39 @@ describe('AdminService.findAllUsuarios (Tanda S2)', () => {
     expect(cli1.ultimaActividad).toEqual(REGISTRO_CLI);
   });
 
+  it('Tanda K: plan efectivo, premiumCancelado y premiumHasta (solo si está cancelado y vigente)', async () => {
+    const { prisma, service } = crear();
+    const DIA = 24 * 60 * 60 * 1000;
+    const fin = new Date(Date.now() + 10 * DIA);
+    const usuarios = await prisma.usuario.findMany();
+    const esp = (id: string, perfil: Record<string, unknown>) => ({
+      ...usuarios[0],
+      id,
+      perfil: { categorias: [], premiumDesde: null, premiumCanceladoEn: null, premiumHasta: null, ...perfil },
+    });
+    prisma.usuario.findMany.mockResolvedValueOnce([
+      esp('cancelado', {
+        plan: 'PREMIUM',
+        premiumCanceladoEn: new Date(),
+        premiumHasta: fin,
+      }),
+      esp('vencido', {
+        plan: 'PREMIUM', // la base todavía no se enteró
+        premiumCanceladoEn: new Date(Date.now() - 40 * DIA),
+        premiumHasta: new Date(Date.now() - DIA),
+      }),
+      esp('exPremium', { plan: 'GRATUITO', premiumHasta: new Date(Date.now() - DIA) }),
+      usuarios[2],
+    ]);
+
+    const [cancelado, vencido, exPremium, cliente] = await service.findAllUsuarios();
+
+    expect(cancelado).toMatchObject({ plan: 'PREMIUM', premiumCancelado: true, premiumHasta: fin });
+    expect(vencido).toMatchObject({ plan: 'GRATUITO', premiumCancelado: false, premiumHasta: null });
+    expect(exPremium).toMatchObject({ plan: 'GRATUITO', premiumCancelado: false, premiumHasta: null });
+    expect(cliente).toMatchObject({ plan: null, premiumCancelado: false, premiumHasta: null });
+  });
+
   it('sin N+1: una consulta de usuarios y un groupBy por actorId', async () => {
     const { prisma, service } = crear();
     await service.findAllUsuarios();

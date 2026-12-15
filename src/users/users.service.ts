@@ -18,6 +18,11 @@ import { ArchivoSubido, MB, validarArchivo } from '../common/archivos';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { calcularCupo } from '../proposals/cupo';
+import {
+  asentarSiVencio,
+  estadoPremium,
+  PERFIL_PLAN_SELECT,
+} from '../planes/plan-efectivo';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { OFICIOS_SELECT } from './usuario-publico';
 import {
@@ -132,27 +137,41 @@ export class UsersService {
     };
     if (usuario?.rol !== Rol.ESPECIALISTA) return respuesta;
 
-    const [{ plan, usadas, limite, proximaLiberacion }, pendiente, planPend] =
-      await Promise.all([
-        calcularCupo(this.prisma, userId),
-        this.prisma.solicitudCambio.findFirst({
-          where: {
-            solicitanteId: userId,
-            tipo: TipoSolicitud.CAMBIO_OFICIOS,
-            estado: EstadoSolicitud.PENDIENTE,
-          },
-          select: SOLICITUD_SELECT,
-        }),
-        // Tanda Q: la solicitud de pasar a Premium pendiente, o null.
-        this.prisma.solicitudCambio.findFirst({
-          where: {
-            solicitanteId: userId,
-            tipo: TipoSolicitud.CAMBIO_PLAN,
-            estado: EstadoSolicitud.PENDIENTE,
-          },
-          select: SOLICITUD_SELECT,
-        }),
-      ]);
+    // Tanda K: si su Premium venció, se asienta antes de leer.
+    const ahora = new Date();
+    await asentarSiVencio(this.prisma, userId, ahora);
+    const [
+      { plan, usadas, limite, proximaLiberacion },
+      pendiente,
+      planPend,
+      perfilPlan,
+    ] = await Promise.all([
+      calcularCupo(this.prisma, userId, ahora),
+      this.prisma.solicitudCambio.findFirst({
+        where: {
+          solicitanteId: userId,
+          tipo: TipoSolicitud.CAMBIO_OFICIOS,
+          estado: EstadoSolicitud.PENDIENTE,
+        },
+        select: SOLICITUD_SELECT,
+      }),
+      // Tanda Q: la solicitud de pasar a Premium pendiente, o null.
+      this.prisma.solicitudCambio.findFirst({
+        where: {
+          solicitanteId: userId,
+          tipo: TipoSolicitud.CAMBIO_PLAN,
+          estado: EstadoSolicitud.PENDIENTE,
+        },
+        select: SOLICITUD_SELECT,
+      }),
+      this.prisma.perfilEspecialista.findUnique({
+        where: { usuarioId: userId },
+        select: PERFIL_PLAN_SELECT,
+      }),
+    ]);
+    // El mismo objeto que GET /usuarios/me/premium, sin `plan` (ya está arriba).
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { plan: _plan, ...premium } = estadoPremium(perfilPlan, ahora);
     const [solicitudOficios = null] = pendiente
       ? await conNombresDeCategorias(this.prisma, [pendiente])
       : [];
@@ -160,6 +179,7 @@ export class UsersService {
       ...respuesta,
       ...datosDeEspecialista(fotoUrl ?? null, perfil),
       plan,
+      premium,
       cupo: { usadas, limite, proximaLiberacion },
       solicitudOficios,
       solicitudPlan: planPend

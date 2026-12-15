@@ -44,6 +44,11 @@ const crear = (oficios: string[]) => {
       updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     propuestaVersion: { create: jest.fn() },
+    // Tanda K: por defecto sin perfil (GRATUITO, nada que asentar).
+    perfilEspecialista: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
+    },
     usuario: { findUnique: jest.fn().mockResolvedValue({ activo: true }) },
     registroAuditoria: { create: jest.fn().mockResolvedValue({ id: 'reg1' }) },
     calificacion: { groupBy: jest.fn().mockResolvedValue([]) },
@@ -79,6 +84,59 @@ const capturar = async (p: Promise<unknown>) => {
   }
   throw new Error('esperaba un error');
 };
+
+describe('ProposalsService.create: Premium vencido (Tanda K)', () => {
+  const DIA = 24 * 60 * 60 * 1000;
+  beforeEach(() => {
+    // Acá va el calcularCupo real: es el caso "no se puede saltar el límite".
+    (calcularCupo as jest.Mock).mockImplementation(
+      jest.requireActual('./cupo').calcularCupo,
+    );
+  });
+  // El mock es compartido: que no queden llamadas para los otros describe.
+  afterEach(() => (calcularCupo as jest.Mock).mockReset());
+
+  it('un vencido con 5 propuestas desde el fin recibe 403 LIMITE_PLAN_GRATUITO y queda asentado', async () => {
+    const { prisma, service } = crear([CARPINTERIA.id]);
+    const fin = new Date(Date.now() - 10 * DIA);
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: 'PREMIUM', // la base todavía no se enteró del vencimiento
+      premiumDesde: new Date(Date.now() - 40 * DIA),
+      premiumCanceladoEn: new Date(Date.now() - 25 * DIA),
+      premiumHasta: fin,
+    });
+    prisma.perfilEspecialista.updateManyAndReturn.mockResolvedValue([
+      { premiumHasta: fin },
+    ]);
+    prisma.propuesta.count.mockResolvedValue(5);
+    prisma.propuesta.findFirst.mockImplementation(({ skip }) =>
+      Promise.resolve(
+        skip === 0 ? { createdAt: new Date(Date.now() - 9 * DIA) } : null,
+      ),
+    );
+
+    const e = await capturar(service.create(DTO, 'esp1'));
+
+    expect(e).toBeInstanceOf(ForbiddenException);
+    expect(e.getResponse()).toMatchObject({
+      code: 'LIMITE_PLAN_GRATUITO',
+      limite: 5,
+      usadas: 5,
+    });
+    expect(prisma.propuesta.create).not.toHaveBeenCalled();
+    // Se asentó el vencimiento, con PLAN_VENCIDO del sistema.
+    expect(prisma.perfilEspecialista.updateManyAndReturn).toHaveBeenCalled();
+    expect(prisma.registroAuditoria.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ accion: 'PLAN_VENCIDO', actorId: null }),
+      }),
+    );
+    // Opción B: la ventana del conteo arranca en el fin del Premium.
+    expect(prisma.propuesta.count.mock.calls[0][0].where.createdAt).toEqual({
+      gte: fin,
+    });
+  });
+});
 
 describe('ProposalsService.create: regla de oficios', () => {
   beforeEach(() => {

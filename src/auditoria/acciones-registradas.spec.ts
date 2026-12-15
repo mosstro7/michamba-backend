@@ -36,6 +36,8 @@ import { ReportsService } from '../reports/reports.service';
 import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { UsersService } from '../users/users.service';
 import { VerificacionesService } from '../verificaciones/verificaciones.service';
+import { asentarSiVencio } from '../planes/plan-efectivo';
+import { PremiumService } from '../planes/premium.service';
 import { ACCIONES_AUDITORIA, CLAVES_PROHIBIDAS } from './acciones';
 import { clavesProhibidasEn } from './auditoria';
 
@@ -667,6 +669,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
         prismaFalso({
           'usuario.findUnique': { rol: Rol.ESPECIALISTA },
           'perfilEspecialista.findUnique': null,
+          'perfilEspecialista.updateManyAndReturn': [],
           'perfilEspecialista.upsert': {
             usuarioId: 'esp1',
             plan: Plan.PREMIUM,
@@ -694,6 +697,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
           'solicitudCambio.findUnique': vista,
           'solicitudCambio.updateMany': { count: 1 },
           'perfilEspecialista.findUnique': null,
+          'perfilEspecialista.updateManyAndReturn': [],
           'perfilEspecialista.upsert': {
             usuarioId: 'esp1',
             plan: Plan.PREMIUM,
@@ -792,6 +796,62 @@ const escenarios: [string, () => Promise<unknown>][] = [
     },
   ],
   [
+    'vence un Premium cancelado (Tanda K)',
+    () =>
+      asentarSiVencio(
+        prismaFalso({
+          'perfilEspecialista.findUnique': {
+            plan: Plan.PREMIUM,
+            premiumDesde: new Date('2026-11-13T12:00:00Z'),
+            premiumCanceladoEn: new Date('2026-11-20T12:00:00Z'),
+            premiumHasta: new Date('2026-12-13T12:00:00Z'),
+          },
+          'perfilEspecialista.updateManyAndReturn': [
+            { premiumHasta: new Date('2026-12-13T12:00:00Z') },
+          ],
+        }),
+        'esp1',
+      ),
+  ],
+  [
+    'cancelar y reanudar Premium (Tanda K)',
+    async () => {
+      const desde = new Date(Date.now() - 10 * 86400000);
+      const hasta = new Date(Date.now() + 20 * 86400000);
+      const activo = {
+        plan: Plan.PREMIUM,
+        premiumDesde: desde,
+        premiumCanceladoEn: null,
+        premiumHasta: null,
+      };
+      const cancelado = {
+        ...activo,
+        premiumCanceladoEn: new Date(),
+        premiumHasta: hasta,
+      };
+      const otros = {
+        'usuario.findUnique': { nombre: 'Beto', apellido: 'Gil' },
+        'usuario.findMany': [],
+      };
+      await new PremiumService(
+        prismaFalso({
+          ...otros,
+          'perfilEspecialista.findUnique': activo,
+          'perfilEspecialista.updateManyAndReturn': [cancelado],
+        }),
+        notifications,
+      ).cancelar('esp1');
+      await new PremiumService(
+        prismaFalso({
+          ...otros,
+          'perfilEspecialista.findUnique': cancelado,
+          'perfilEspecialista.updateManyAndReturn': [activo],
+        }),
+        notifications,
+      ).reanudar('esp1');
+    },
+  ],
+  [
     'desactivar y reactivar',
     async () => {
       const s = new AdminService(
@@ -818,6 +878,9 @@ const FUERA_DE_TRANSACCION = new Set([
   'LOGIN_FALLIDO',
   'DOCUMENTO_VISTO',
 ]);
+
+// Tanda K: la única acción del sistema (actor null) es el vencimiento de Premium.
+const ACCIONES_DE_SISTEMA = new Set(['PLAN_VENCIDO']);
 
 describe('Auditoría: todas las acciones', () => {
   beforeAll(async () => {
@@ -879,10 +942,17 @@ describe('Auditoría: todas las acciones', () => {
     expect(CLAVES_PROHIBIDAS.length).toBeGreaterThan(0);
   });
 
-  it('todo registro tiene actor con rol (no hay acciones de sistema)', () => {
-    const sinActor = registros.filter(
-      (r) => !r.data.actorId || !r.data.actorRol,
+  it('todo registro tiene actor con rol, salvo las acciones de sistema', () => {
+    const sinActor = registros
+      .filter((r) => !r.data.actorId || !r.data.actorRol)
+      .map((r) => r.data.accion);
+    expect([...new Set(sinActor)]).toEqual([...ACCIONES_DE_SISTEMA]);
+    // Y una acción de sistema nunca lleva actor.
+    const sistemaConActor = registros.filter(
+      (r) =>
+        ACCIONES_DE_SISTEMA.has(r.data.accion) &&
+        (r.data.actorId !== null || r.data.actorRol !== null),
     );
-    expect(sinActor).toEqual([]);
+    expect(sistemaConActor).toEqual([]);
   });
 });

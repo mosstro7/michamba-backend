@@ -17,6 +17,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 import { calcularCupo, formatearFechaAR, VENTANA_CUPO_DIAS } from './cupo';
+import { asentarSiVencio } from '../planes/plan-efectivo';
 import {
   aplanarEspecialista,
   OFICIOS_SELECT,
@@ -139,6 +140,10 @@ export class ProposalsService {
       });
     }
 
+    // Tanda K: si su Premium venció, se asienta (PLAN_VENCIDO) antes de
+    // decidir. El límite no depende de esto: calcularCupo ya usa el plan
+    // efectivo, así que un vencido sin asentar también queda limitado.
+    await asentarSiVencio(this.prisma, especialistaId);
     const cupo = await this.getCupo(especialistaId);
     if (cupo.limite !== null && cupo.usadas >= cupo.limite) {
       const fecha = cupo.proximaLiberacion ? formatearFechaAR(cupo.proximaLiberacion) : null;

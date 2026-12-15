@@ -14,7 +14,7 @@ export interface ActorAuditoria {
 }
 
 export interface EntradaAuditoria {
-  /** null = sistema (hoy no hay acciones de sistema). */
+  /** null = sistema (Tanda K: solo PLAN_VENCIDO). */
   actor: ActorAuditoria | null;
   accion: AccionAuditoria;
   entidad: EntidadAuditoria;

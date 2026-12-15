@@ -70,6 +70,8 @@ const crear = () => {
     perfilEspecialista: {
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'perf1' }),
+      // Tanda K: asentarVencimiento; por defecto no hay nada vencido.
+      updateManyAndReturn: jest.fn().mockResolvedValue([]),
     },
     usuario: {
       findUnique: jest
@@ -503,7 +505,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       ['adm1', 'adm2'],
       {
         tipo: 'SOLICITUD_NUEVA',
-        contenido: 'Ana Paz pidió pasar al plan Premium.',
+        contenido: 'Ana Paz pidió pasar al plan Plus.',
       },
       'esp1',
     );
@@ -523,8 +525,64 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
     );
 
     expect(e).toBeInstanceOf(ConflictException);
+    expect(e.getResponse()).toMatchObject({
+      code: 'PLAN_YA_ACTIVO',
+      message: 'Ya tenés el plan Plus.',
+    });
+    expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
+  });
+
+  it('Tanda K: crear con un Premium cancelado pero vigente → 409 PLAN_YA_ACTIVO', async () => {
+    const { prisma, service } = crear();
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: Plan.PREMIUM,
+      premiumDesde: new Date(Date.now() - 20 * 86400000),
+      premiumCanceladoEn: new Date(Date.now() - 86400000),
+      premiumHasta: new Date(Date.now() + 10 * 86400000),
+    });
+
+    const e = await capturar(
+      service.crear('esp1', Rol.ESPECIALISTA, {
+        tipo: PLAN,
+        plan: Plan.PREMIUM,
+      }),
+    );
+
     expect(e.getResponse()).toMatchObject({ code: 'PLAN_YA_ACTIVO' });
     expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
+  });
+
+  it('Tanda K: crear con un Premium vencido (sin asentar) se puede, y asienta el vencimiento', async () => {
+    const { prisma, service } = crear();
+    const fin = new Date(Date.now() - 86400000);
+    prisma.perfilEspecialista.findUnique.mockResolvedValue({
+      plan: Plan.PREMIUM,
+      premiumDesde: new Date(Date.now() - 40 * 86400000),
+      premiumCanceladoEn: new Date(Date.now() - 20 * 86400000),
+      premiumHasta: fin,
+    });
+    prisma.perfilEspecialista.updateManyAndReturn.mockResolvedValueOnce([
+      { premiumHasta: fin },
+    ]);
+
+    await service.crear('esp1', Rol.ESPECIALISTA, {
+      tipo: PLAN,
+      plan: Plan.PREMIUM,
+    });
+
+    expect(prisma.solicitudCambio.create).toHaveBeenCalled();
+    const acciones = prisma.registroAuditoria.create.mock.calls.map(
+      ([a]: [{ data: { accion: string; metadata: unknown } }]) => a.data,
+    );
+    expect(acciones).toEqual([
+      expect.objectContaining({ accion: 'PLAN_VENCIDO', actorId: null }),
+      expect.objectContaining({
+        accion: 'SOLICITUD_CREADA',
+        metadata: expect.objectContaining({
+          plan: { de: Plan.GRATUITO, a: Plan.PREMIUM },
+        }),
+      }),
+    ]);
   });
 
   it('crear: un CLIENTE no puede (403)', async () => {
@@ -546,7 +604,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
     expect(e1.getResponse()).toMatchObject({
       code: 'SOLICITUD_PENDIENTE',
       message:
-        'Ya tenés una solicitud para pasar al plan Premium pendiente. Cancelala para pedir otra.',
+        'Ya tenés una solicitud para pasar al plan Plus pendiente. Cancelala para pedir otra.',
     });
 
     prisma.solicitudCambio.create.mockRejectedValueOnce(
@@ -581,10 +639,16 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
 
     await service.aprobar('adm1', 'sol1');
 
+    // Tanda K: aprobar el pase empieza un período nuevo desde ahora.
+    const fechas = {
+      premiumDesde: expect.any(Date),
+      premiumCanceladoEn: null,
+      premiumHasta: null,
+    };
     expect(prisma.perfilEspecialista.upsert).toHaveBeenCalledWith({
       where: { usuarioId: 'esp1' },
-      create: { usuarioId: 'esp1', plan: Plan.PREMIUM },
-      update: { plan: Plan.PREMIUM },
+      create: { usuarioId: 'esp1', plan: Plan.PREMIUM, ...fechas },
+      update: { plan: Plan.PREMIUM, ...fechas },
       select: { usuarioId: true, plan: true },
     });
     expect(registros(prisma)).toEqual([
@@ -607,7 +671,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       'esp1',
       {
         tipo: 'SOLICITUD_APROBADA',
-        contenido: 'Se aprobó tu pase al plan Premium.',
+        contenido: 'Se aprobó tu pase al plan Plus.',
       },
       'adm1',
     );
@@ -630,7 +694,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       'esp1',
       {
         tipo: 'SOLICITUD_RECHAZADA',
-        contenido: 'Se rechazó tu pase al plan Premium: sin pago',
+        contenido: 'Se rechazó tu pase al plan Plus: sin pago',
       },
       'adm1',
     );
