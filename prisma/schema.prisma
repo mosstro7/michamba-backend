@@ -473,7 +473,7 @@ model Foto {
 // snapshot al momento de la acción. Sin texto libre de usuarios en metadata.
 model RegistroAuditoria {
   id        String   @id @default(cuid())
-  actorId   String? // null = sistema (hoy no hay acciones de sistema)
+  actorId   String? // null = sistema (Tanda K: solo PLAN_VENCIDO)
   actorRol  Rol?
   accion    String // ACCIONES_AUDITORIA en src/auditoria/acciones.ts
   entidad   String // ENTIDADES_AUDITORIA en src/auditoria/acciones.ts
