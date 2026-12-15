@@ -134,6 +134,15 @@ model PerfilEspecialista {
   ratingPromedio Float   @default(0)
   docVerificado Boolean @default(false)
   plan          Plan    @default(GRATUITO)
+  // Tanda K: período mensual de Premium y cancelación por el especialista.
+  // premiumDesde: ancla del período (cuándo pasó a PREMIUM por última vez).
+  // premiumCanceladoEn: cuándo canceló; null si no canceló.
+  // premiumHasta: con cancelación vigente, fin del período en curso; después
+  // de vencer (o de que el admin lo pase a GRATUITO) queda como fecha de fin
+  // del Premium, y el cupo gratuito cuenta desde ahí (opción B).
+  premiumDesde       DateTime?
+  premiumCanceladoEn DateTime?
+  premiumHasta       DateTime?
 
   usuario    Usuario                @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
   categorias EspecialistaCategoria[]
