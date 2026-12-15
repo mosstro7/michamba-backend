@@ -505,7 +505,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       ['adm1', 'adm2'],
       {
         tipo: 'SOLICITUD_NUEVA',
-        contenido: 'Ana Paz pidió pasar al plan Premium.',
+        contenido: 'Ana Paz pidió pasar al plan Plus.',
       },
       'esp1',
     );
@@ -525,7 +525,10 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
     );
 
     expect(e).toBeInstanceOf(ConflictException);
-    expect(e.getResponse()).toMatchObject({ code: 'PLAN_YA_ACTIVO' });
+    expect(e.getResponse()).toMatchObject({
+      code: 'PLAN_YA_ACTIVO',
+      message: 'Ya tenés el plan Plus.',
+    });
     expect(prisma.solicitudCambio.create).not.toHaveBeenCalled();
   });
 
@@ -601,7 +604,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
     expect(e1.getResponse()).toMatchObject({
       code: 'SOLICITUD_PENDIENTE',
       message:
-        'Ya tenés una solicitud para pasar al plan Premium pendiente. Cancelala para pedir otra.',
+        'Ya tenés una solicitud para pasar al plan Plus pendiente. Cancelala para pedir otra.',
     });
 
     prisma.solicitudCambio.create.mockRejectedValueOnce(
@@ -668,7 +671,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       'esp1',
       {
         tipo: 'SOLICITUD_APROBADA',
-        contenido: 'Se aprobó tu pase al plan Premium.',
+        contenido: 'Se aprobó tu pase al plan Plus.',
       },
       'adm1',
     );
@@ -691,7 +694,7 @@ describe('SolicitudesService: CAMBIO_PLAN (Tanda Q)', () => {
       'esp1',
       {
         tipo: 'SOLICITUD_RECHAZADA',
-        contenido: 'Se rechazó tu pase al plan Premium: sin pago',
+        contenido: 'Se rechazó tu pase al plan Plus: sin pago',
       },
       'adm1',
     );

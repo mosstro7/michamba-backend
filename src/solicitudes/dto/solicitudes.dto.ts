@@ -56,7 +56,7 @@ export class CrearSolicitudDto {
   })
   @ValidateIf(esPlan)
   @IsIn([Plan.PREMIUM], {
-    message: 'Solo se puede pedir pasar al plan PREMIUM',
+    message: 'Solo se puede pedir pasar al plan Plus',
   })
   plan?: Plan;
 

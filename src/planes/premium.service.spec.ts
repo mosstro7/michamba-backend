@@ -173,7 +173,7 @@ describe('PremiumService.cancelar', () => {
       ['adm1', 'adm2'],
       {
         tipo: 'PREMIUM_CANCELADO',
-        contenido: `Alberto Sosa canceló su plan Premium. Sigue activo hasta el ${fecha}.`,
+        contenido: `Alberto Sosa canceló su plan Plus. Sigue activo hasta el ${fecha}.`,
       },
       'esp1',
     );
@@ -247,7 +247,7 @@ describe('PremiumService.reanudar', () => {
       ['adm1', 'adm2'],
       {
         tipo: 'PREMIUM_REANUDADO',
-        contenido: 'Alberto Sosa reanudó su plan Premium.',
+        contenido: 'Alberto Sosa reanudó su plan Plus.',
       },
       'esp1',
     );
@@ -281,6 +281,55 @@ describe('PremiumService.reanudar', () => {
     await expect(
       codigo(crear(porAdmin).service.reanudar('esp1')),
     ).resolves.toBe('NO_ES_PREMIUM');
+  });
+});
+
+describe('PremiumService: textos de los 409 (el plan se muestra como "Plus")', () => {
+  const respuesta = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return (e as ConflictException).getResponse();
+    }
+    throw new Error('esperaba un 409');
+  };
+
+  it('cada code con su message, sin "Premium"', async () => {
+    const yaCancelado = canceladoVigente();
+    const fecha = new Intl.DateTimeFormat('es-AR', {
+      timeZone: 'America/Argentina/Buenos_Aires',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(yaCancelado.premiumHasta!);
+
+    const casos = [
+      [
+        crear(gratuito()).service.cancelar('esp1'),
+        'NO_ES_PREMIUM',
+        'No tenés el plan Plus.',
+      ],
+      [
+        crear(yaCancelado).service.cancelar('esp1'),
+        'PREMIUM_YA_CANCELADO',
+        `Ya cancelaste tu plan Plus: sigue activo hasta el ${fecha}.`,
+      ],
+      [
+        crear(activo()).service.reanudar('esp1'),
+        'PREMIUM_NO_CANCELADO',
+        'Tu plan Plus no está cancelado.',
+      ],
+      [
+        crear(vencidoAsentado()).service.reanudar('esp1'),
+        'PREMIUM_VENCIDO',
+        'Tu plan Plus ya terminó. Podés pedir pasar a Plus de nuevo.',
+      ],
+    ] as const;
+    for (const [p, code, message] of casos) {
+      const r = await respuesta(p);
+      expect(r).toEqual({ statusCode: 409, code, message });
+      expect(JSON.stringify(r)).not.toMatch(/Premium/);
+    }
   });
 });
 

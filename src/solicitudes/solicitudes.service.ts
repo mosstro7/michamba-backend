@@ -36,16 +36,18 @@ const MENSAJE_PENDIENTE: Record<TipoSolicitud, string> = {
   CAMBIO_OFICIOS:
     'Ya tenés una solicitud de cambio de oficios pendiente. Cancelala para pedir otra.',
   CAMBIO_PLAN:
-    'Ya tenés una solicitud para pasar al plan Premium pendiente. Cancelala para pedir otra.',
+    'Ya tenés una solicitud para pasar al plan Plus pendiente. Cancelala para pedir otra.',
 };
 
 /** El tipo fija el rol: rubro lo pide el CLIENTE; oficios y plan, el ESPECIALISTA. */
 const rolDelTipo = (tipo: TipoSolicitud) =>
   tipo === TipoSolicitud.CAMBIO_RUBRO_PEDIDO ? Rol.CLIENTE : Rol.ESPECIALISTA;
 
+// Nombre que ve el usuario. Tanda K: el plan PREMIUM se muestra como "Plus"
+// (el enum, las rutas y los campos siguen diciendo premium).
 const NOMBRE_PLAN: Record<Plan, string> = {
   GRATUITO: 'Gratuito',
-  PREMIUM: 'Premium',
+  PREMIUM: 'Plus',
 };
 
 const yaPendiente = (tipo: TipoSolicitud) =>

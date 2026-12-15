@@ -20,7 +20,7 @@ const conflicto = (code: string, message: string) =>
   new ConflictException({ statusCode: 409, code, message });
 
 const noEsPremium = () =>
-  conflicto('NO_ES_PREMIUM', 'No tenés el plan Premium.');
+  conflicto('NO_ES_PREMIUM', 'No tenés el plan Plus.');
 
 /**
  * Tanda K: el especialista cancela (deja de renovar) o reanuda su Premium.
@@ -95,7 +95,7 @@ export class PremiumService {
       usuarioId,
       'PREMIUM_CANCELADO',
       (quien) =>
-        `${quien} canceló su plan Premium. Sigue activo hasta el ${formatearFechaAR(perfil.premiumHasta!)}.`,
+        `${quien} canceló su plan Plus. Sigue activo hasta el ${formatearFechaAR(perfil.premiumHasta!)}.`,
     );
     return estadoPremium(perfil, ahora);
   }
@@ -136,7 +136,7 @@ export class PremiumService {
     await this.avisarAdmins(
       usuarioId,
       'PREMIUM_REANUDADO',
-      (quien) => `${quien} reanudó su plan Premium.`,
+      (quien) => `${quien} reanudó su plan Plus.`,
     );
     return estadoPremium(perfil, ahora);
   }
@@ -146,7 +146,7 @@ export class PremiumService {
     if (premiumCancelado(perfil, ahora)) {
       throw conflicto(
         'PREMIUM_YA_CANCELADO',
-        `Ya cancelaste tu plan Premium: sigue activo hasta el ${formatearFechaAR(perfil!.premiumHasta!)}.`,
+        `Ya cancelaste tu plan Plus: sigue activo hasta el ${formatearFechaAR(perfil!.premiumHasta!)}.`,
       );
     }
   }
@@ -156,14 +156,14 @@ export class PremiumService {
     if (planEfectivo(perfil, ahora) === Plan.PREMIUM) {
       throw conflicto(
         'PREMIUM_NO_CANCELADO',
-        'Tu plan Premium no está cancelado.',
+        'Tu plan Plus no está cancelado.',
       );
     }
     // GRATUITO que conserva la cancelación: venció después de cancelar.
     if (perfil?.premiumCanceladoEn && perfil.premiumHasta) {
       throw conflicto(
         'PREMIUM_VENCIDO',
-        'Tu plan Premium ya terminó. Podés pedir pasar a Premium de nuevo.',
+        'Tu plan Plus ya terminó. Podés pedir pasar a Plus de nuevo.',
       );
     }
     throw noEsPremium();
