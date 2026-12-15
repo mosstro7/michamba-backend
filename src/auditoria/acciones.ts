@@ -45,6 +45,8 @@ export const ACCIONES_AUDITORIA = [
   // Administración de usuarios
   'PLAN_CAMBIADO',
   'PLAN_VENCIDO', // Tanda K: actor null (sistema)
+  'PREMIUM_CANCELADO', // Tanda K: el especialista
+  'PREMIUM_REANUDADO', // Tanda K: el especialista
   'USUARIO_DESACTIVADO',
   'USUARIO_REACTIVADO',
   'AVISO_ENVIADO',

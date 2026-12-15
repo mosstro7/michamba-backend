@@ -37,6 +37,7 @@ import { SolicitudesService } from '../solicitudes/solicitudes.service';
 import { UsersService } from '../users/users.service';
 import { VerificacionesService } from '../verificaciones/verificaciones.service';
 import { asentarSiVencio } from '../planes/plan-efectivo';
+import { PremiumService } from '../planes/premium.service';
 import { ACCIONES_AUDITORIA, CLAVES_PROHIBIDAS } from './acciones';
 import { clavesProhibidasEn } from './auditoria';
 
@@ -811,6 +812,44 @@ const escenarios: [string, () => Promise<unknown>][] = [
         }),
         'esp1',
       ),
+  ],
+  [
+    'cancelar y reanudar Premium (Tanda K)',
+    async () => {
+      const desde = new Date(Date.now() - 10 * 86400000);
+      const hasta = new Date(Date.now() + 20 * 86400000);
+      const activo = {
+        plan: Plan.PREMIUM,
+        premiumDesde: desde,
+        premiumCanceladoEn: null,
+        premiumHasta: null,
+      };
+      const cancelado = {
+        ...activo,
+        premiumCanceladoEn: new Date(),
+        premiumHasta: hasta,
+      };
+      const otros = {
+        'usuario.findUnique': { nombre: 'Beto', apellido: 'Gil' },
+        'usuario.findMany': [],
+      };
+      await new PremiumService(
+        prismaFalso({
+          ...otros,
+          'perfilEspecialista.findUnique': activo,
+          'perfilEspecialista.updateManyAndReturn': [cancelado],
+        }),
+        notifications,
+      ).cancelar('esp1');
+      await new PremiumService(
+        prismaFalso({
+          ...otros,
+          'perfilEspecialista.findUnique': cancelado,
+          'perfilEspecialista.updateManyAndReturn': [activo],
+        }),
+        notifications,
+      ).reanudar('esp1');
+    },
   ],
   [
     'desactivar y reactivar',

@@ -96,6 +96,18 @@ describe('estadoPremium (Tanda K)', () => {
     });
   });
 
+  it('vencido y ya asentado (GRATUITO que conserva la cancelación): para la API no está cancelado', () => {
+    const asentado = { ...cancelado, plan: Plan.GRATUITO };
+    expect(estadoPremium(asentado, FIN)).toEqual({
+      plan: Plan.GRATUITO,
+      premiumDesde: null,
+      cancelado: false,
+      canceladoEn: null,
+      premiumHasta: FIN,
+      proximaRenovacion: null,
+    });
+  });
+
   it('nunca fue Premium, o sin perfil: todo en null', () => {
     const vacio = {
       plan: Plan.GRATUITO,
@@ -138,7 +150,7 @@ describe('asentarVencimiento (Tanda K)', () => {
         plan: Plan.PREMIUM,
         premiumHasta: { lte: FIN },
       },
-      data: { plan: Plan.GRATUITO, premiumCanceladoEn: null },
+      data: { plan: Plan.GRATUITO },
       select: { premiumHasta: true },
     });
     expect(tx.registroAuditoria.create).toHaveBeenCalledWith({

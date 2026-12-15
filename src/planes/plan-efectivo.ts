@@ -105,6 +105,11 @@ export function estadoPremium(
  * (idempotente, sin carreras) que pasa a GRATUITO y conserva premiumHasta
  * como la fecha en que terminó el Premium (opción B del cupo). Si cambió la
  * fila, registra PLAN_VENCIDO con actor null (sistema). Devuelve si asentó.
+ *
+ * premiumCanceladoEn también se conserva: GRATUITO con cancelación y
+ * premiumHasta es "venció después de cancelar", y así reanudar responde
+ * PREMIUM_VENCIDO en vez de NO_ES_PREMIUM. (Para la API un GRATUITO nunca
+ * está cancelado: estadoPremium devuelve canceladoEn null.)
  */
 export async function asentarVencimiento(
   tx: Prisma.TransactionClient,
@@ -113,7 +118,7 @@ export async function asentarVencimiento(
 ): Promise<boolean> {
   const [fila] = await tx.perfilEspecialista.updateManyAndReturn({
     where: { usuarioId, plan: Plan.PREMIUM, premiumHasta: { lte: ahora } },
-    data: { plan: Plan.GRATUITO, premiumCanceladoEn: null },
+    data: { plan: Plan.GRATUITO },
     select: { premiumHasta: true },
   });
   if (!fila) return false;
