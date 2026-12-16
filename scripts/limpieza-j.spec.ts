@@ -1,6 +1,10 @@
 import {
   ADMIN_EMAIL,
+  AUDITORIA_HUERFANA,
   Conteos,
+  NOTIF_DE_BORRADOS,
+  NOTIF_HUERFANA,
+  SQL_ENTIDADES,
   TABLAS,
   coincideLike,
   elegirBackup,
@@ -55,6 +59,36 @@ describe('parsearArgs', () => {
     expect(() => parsearArgs(['--purgar-auditoria'])).toThrow(
       /solo del modo filtrado/,
     );
+  });
+
+  it('--purgar-auditoria-de-borrados: solo en filtrado y no junto con la purga total', () => {
+    const base = ['--modo', 'filtrado', '--patron', '%@prueba.test'];
+    expect(
+      parsearArgs([...base, '--purgar-auditoria-de-borrados']),
+    ).toMatchObject({
+      purgarAuditoriaDeBorrados: true,
+      purgarAuditoria: false,
+    });
+    expect(() => parsearArgs(['--purgar-auditoria-de-borrados'])).toThrow(
+      /solo del modo filtrado/,
+    );
+    expect(() =>
+      parsearArgs([
+        ...base,
+        '--purgar-auditoria-de-borrados',
+        '--purgar-auditoria',
+      ]),
+    ).toThrow(/no van juntos/);
+  });
+
+  it('huerfanos: dry run por defecto, --aplicar exige --esperados y no acepta filtros', () => {
+    expect(parsearArgs(['--modo', 'huerfanos']).aplicar).toBe(false);
+    expect(() => parsearArgs(['--modo', 'huerfanos', '--aplicar'])).toThrow(
+      /--esperados/,
+    );
+    expect(() =>
+      parsearArgs(['--modo', 'huerfanos', '--patron', '%@prueba.test']),
+    ).toThrow(/solo del modo filtrado/);
   });
 
   it('rechaza argumentos y modos desconocidos', () => {
@@ -128,7 +162,9 @@ describe('sentencias', () => {
       expect(i).toBeGreaterThanOrEqual(0);
       expect(i).toBeLessThan(iUsuarios);
     }
-    expect(s.every((x) => !x.sql.includes('registros_auditoria'))).toBe(true);
+    expect(
+      s.every((x) => !x.sql.startsWith('DELETE FROM registros_auditoria')),
+    ).toBe(true);
     expect(s.some((x) => x.sql.startsWith('SET LOCAL'))).toBe(false);
     expect(
       s.filter((x) => x.conIds).every((x) => x.sql.includes('$1::text[]')),
@@ -144,6 +180,78 @@ describe('sentencias', () => {
     expect(s[0]).toMatch(/^SET LOCAL/);
     expect(s[s.length - 1]).toBe('DELETE FROM registros_auditoria');
     expect(s.some((x) => x.includes(`rol = 'ADMIN'`))).toBe(true);
+  });
+
+  it('filtrado con auditoría de los borrados: válvula al principio, DELETE con WHERE al final', () => {
+    const s = sentencias({
+      modo: 'filtrado',
+      purgarAuditoria: false,
+      purgarAuditoriaDeBorrados: true,
+      notifAdmin: false,
+    });
+    expect(s[0].sql).toMatch(/^SET LOCAL/);
+    const ultima = s[s.length - 1];
+    expect(ultima).toMatchObject({ conIds: true, conEntidades: true });
+    expect(ultima.sql).toMatch(/^DELETE FROM registros_auditoria WHERE /);
+    expect(ultima.sql).toContain('"actorId" = ANY($1::text[])');
+    expect(ultima.sql).toContain('"pedidoId" = ANY($2::text[])');
+    expect(ultima.sql).toContain('"entidadId" = ANY($2::text[])');
+    expect(s.map((x) => x.sql)).not.toContain(
+      'DELETE FROM registros_auditoria',
+    );
+  });
+
+  it('filtrado: los avisos a terceros se borran antes que los pedidos y la auditoría', () => {
+    const s = sentencias({
+      modo: 'filtrado',
+      purgarAuditoria: false,
+      purgarAuditoriaDeBorrados: true,
+      notifAdmin: false,
+    }).map((x) => x.sql);
+    const i = s.findIndex((x) => x.includes(NOTIF_DE_BORRADOS));
+    expect(i).toBeGreaterThan(0);
+    expect(i).toBeLessThan(
+      s.findIndex((x) => x.startsWith('DELETE FROM pedidos')),
+    );
+    for (const t of [
+      'PROPUESTA_NUEVA',
+      'SOLICITUD_NUEVA',
+      'PREMIUM_CANCELADO',
+      'PREMIUM_REANUDADO',
+    ])
+      expect(NOTIF_DE_BORRADOS).toContain(`'${t}'`);
+  });
+
+  it('SQL_ENTIDADES cubre todas las entidades de lo que se borra', () => {
+    for (const t of [
+      'pedidos',
+      'propuestas',
+      'chats',
+      'mensajes',
+      'reportes',
+      'calificaciones',
+      'fotos',
+      'adjuntos_verificacion',
+      'solicitudes_cambio',
+    ])
+      expect(SQL_ENTIDADES).toContain(`SELECT id FROM ${t} WHERE`);
+  });
+
+  it('huerfanos: válvula, notificaciones y auditoría, siempre con WHERE', () => {
+    const s = sentencias({
+      modo: 'huerfanos',
+      purgarAuditoria: false,
+      notifAdmin: false,
+    });
+    expect(s.map((x) => x.sql)).toEqual([
+      `SET LOCAL michamba.purga_auditoria = 'on'`,
+      `DELETE FROM notificaciones n WHERE ${NOTIF_HUERFANA}`,
+      `DELETE FROM registros_auditoria a WHERE ${AUDITORIA_HUERFANA}`,
+    ]);
+    expect(s.every((x) => !x.conIds)).toBe(true);
+    // Actor null (sistema) no es huérfano.
+    expect(AUDITORIA_HUERFANA).toContain('a."actorId" IS NOT NULL AND');
+    expect(AUDITORIA_HUERFANA).toContain(`a.metadata->>'solicitanteId'`);
   });
 
   it('auditoria: solo la válvula y el DELETE', () => {
@@ -208,8 +316,8 @@ describe('planCloudinary', () => {
     ]);
   });
 
-  it('auditoria no toca Cloudinary', () => {
-    expect(planCloudinary('auditoria', datos)).toEqual({
+  it.each(['auditoria', 'huerfanos'] as const)('%s no toca Cloudinary', (m) => {
+    expect(planCloudinary(m, datos)).toEqual({
       porId: [],
       prefijos: [],
     });
@@ -283,6 +391,55 @@ describe('verificarDespues', () => {
       'quedan 1 usuarios del filtro',
       'registros_auditoria: 60 (esperado 100)',
     ]);
+  });
+
+  it('filtrado con auditoría de los borrados: antes − seleccionados y nada que apunte a lo borrado', () => {
+    const antes = conteos(100);
+    const despues = conteos(60, {
+      usuarios: 22,
+      categorias: 100,
+      registros_auditoria: 30,
+    });
+    const con = (seleccionados: number, quedan: number, notif = 0) =>
+      verificarDespues('filtrado', antes, despues, {
+        ...extra,
+        auditoria: { seleccionados, quedan },
+        notificaciones: { seleccionadas: 5, quedan: notif },
+      });
+    expect(con(70, 0)).toEqual([]);
+    expect(con(69, 0)).toEqual(['registros_auditoria: 30 (esperado 31)']);
+    expect(con(70, 2, 1)).toEqual([
+      'quedan 2 registros de auditoría que apuntan a lo borrado',
+      'quedan 1 notificaciones de lo borrado',
+    ]);
+  });
+
+  it('huerfanos: solo bajan auditoría y notificaciones, y por lo seleccionado', () => {
+    const antes = conteos(50);
+    const x = {
+      ...extra,
+      borrados: 0,
+      auditoria: { seleccionados: 28, quedan: 0 },
+      notificaciones: { seleccionadas: 4, quedan: 0 },
+    };
+    const bien = { registros_auditoria: 22, notificaciones: 46 };
+    expect(verificarDespues('huerfanos', antes, conteos(50, bien), x)).toEqual(
+      [],
+    );
+    expect(
+      verificarDespues(
+        'huerfanos',
+        antes,
+        conteos(50, { ...bien, notificaciones: 45, usuarios: 49 }),
+        x,
+      ),
+    ).toEqual([
+      'notificaciones: 45 (esperado 46)',
+      'usuarios: 49 (esperado 50)',
+    ]);
+    expect(() =>
+      verificarDespues('huerfanos', antes, conteos(50, bien), extra),
+    ).toThrow(/cantidades/);
   });
 
   it('auditoria: solo cambia registros_auditoria', () => {
