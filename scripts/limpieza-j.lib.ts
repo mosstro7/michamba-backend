@@ -1,7 +1,7 @@
 // Tanda J: lógica pura de la limpieza (sin base ni red), para poder testearla.
 // La usa scripts/limpieza-j.ts.
 
-export type Modo = 'total' | 'filtrado' | 'auditoria';
+export type Modo = 'total' | 'filtrado' | 'auditoria' | 'huerfanos';
 
 export interface Opciones {
   modo: Modo;
@@ -12,9 +12,14 @@ export interface Opciones {
   juegoArchivo: string | null;
   /** filtrado: también borra todos los registros de auditoría (válvula). */
   purgarAuditoria: boolean;
+  /** filtrado: borra solo los registros de auditoría de lo que se borra (válvula). */
+  purgarAuditoriaDeBorrados: boolean;
   /** filtrado: también borra todas las notificaciones del admin. */
   notifAdmin: boolean;
-  /** --aplicar exige que coincida con la cantidad de usuarios a borrar del dry run. */
+  /**
+   * --aplicar exige que coincida con lo que mostró el dry run: usuarios a borrar
+   * o, en huerfanos, registros de auditoría + notificaciones.
+   */
   esperados: number | null;
   backups: string;
   maxEdadBackupMin: number;
@@ -56,6 +61,7 @@ export function parsearArgs(argv: string[]): Opciones {
     patron: null,
     juegoArchivo: null,
     purgarAuditoria: false,
+    purgarAuditoriaDeBorrados: false,
     notifAdmin: false,
     esperados: null,
     backups: BACKUPS_POR_DEFECTO,
@@ -72,9 +78,14 @@ export function parsearArgs(argv: string[]): Opciones {
     switch (a) {
       case '--modo': {
         const m = valor(i++, a);
-        if (m !== 'total' && m !== 'filtrado' && m !== 'auditoria') {
+        if (
+          m !== 'total' &&
+          m !== 'filtrado' &&
+          m !== 'auditoria' &&
+          m !== 'huerfanos'
+        ) {
           throw new Error(
-            `Modo desconocido: ${m} (total | filtrado | auditoria)`,
+            `Modo desconocido: ${m} (total | filtrado | auditoria | huerfanos)`,
           );
         }
         o.modo = m;
@@ -91,6 +102,9 @@ export function parsearArgs(argv: string[]): Opciones {
         break;
       case '--purgar-auditoria':
         o.purgarAuditoria = true;
+        break;
+      case '--purgar-auditoria-de-borrados':
+        o.purgarAuditoriaDeBorrados = true;
         break;
       case '--notif-admin':
         o.notifAdmin = true;
@@ -116,14 +130,25 @@ export function parsearArgs(argv: string[]): Opciones {
       );
     }
     if (o.patron !== null) validarPatron(o.patron);
-  } else if (o.patron || o.juegoArchivo || o.notifAdmin || o.purgarAuditoria) {
+    if (o.purgarAuditoria && o.purgarAuditoriaDeBorrados) {
+      throw new Error(
+        '--purgar-auditoria (toda) y --purgar-auditoria-de-borrados no van juntos',
+      );
+    }
+  } else if (
+    o.patron ||
+    o.juegoArchivo ||
+    o.notifAdmin ||
+    o.purgarAuditoria ||
+    o.purgarAuditoriaDeBorrados
+  ) {
     throw new Error(
-      '--patron, --juego-archivo, --notif-admin y --purgar-auditoria son solo del modo filtrado',
+      '--patron, --juego-archivo, --notif-admin, --purgar-auditoria y --purgar-auditoria-de-borrados son solo del modo filtrado',
     );
   }
   if (o.aplicar && o.modo !== 'auditoria' && o.esperados === null) {
     throw new Error(
-      '--aplicar exige --esperados <n> (la cantidad de usuarios que mostró el dry run)',
+      '--aplicar exige --esperados <n> (la cantidad que mostró el dry run)',
     );
   }
   return o;
@@ -165,12 +190,79 @@ export interface Sentencia {
   sql: string;
   /** true si usa $1 = text[] con los ids de usuarios a borrar. */
   conIds: boolean;
+  /** true si además usa $2 = text[] con los ids de SQL_ENTIDADES. */
+  conEntidades?: boolean;
   nota: string;
 }
 
+/**
+ * Ids de todo lo que se borra con los usuarios $1 (ellos incluidos), para
+ * encontrar sus registros de auditoría. Se lee ANTES de los DELETE.
+ */
+export const SQL_ENTIDADES = `
+  WITH us AS (SELECT unnest($1::text[]) AS id),
+  pe AS (SELECT id FROM pedidos WHERE "clienteId" IN (SELECT id FROM us)),
+  pr AS (SELECT id FROM propuestas WHERE "pedidoId" IN (SELECT id FROM pe) OR "especialistaId" IN (SELECT id FROM us)),
+  ch AS (SELECT id FROM chats WHERE "pedidoId" IN (SELECT id FROM pe) OR "clienteId" IN (SELECT id FROM us) OR "especialistaId" IN (SELECT id FROM us))
+  SELECT id FROM us
+  UNION SELECT id FROM pe
+  UNION SELECT id FROM pr
+  UNION SELECT id FROM ch
+  UNION SELECT id FROM mensajes WHERE "chatId" IN (SELECT id FROM ch) OR "remitenteId" IN (SELECT id FROM us)
+  UNION SELECT id FROM reportes WHERE "chatId" IN (SELECT id FROM ch) OR "usuarioId" IN (SELECT id FROM us)
+  UNION SELECT id FROM calificaciones WHERE "pedidoId" IN (SELECT id FROM pe) OR "propuestaId" IN (SELECT id FROM pr)
+    OR "clienteId" IN (SELECT id FROM us) OR "especialistaId" IN (SELECT id FROM us)
+  UNION SELECT id FROM fotos WHERE "pedidoId" IN (SELECT id FROM pe) OR "subidaPorId" IN (SELECT id FROM us)
+  UNION SELECT id FROM adjuntos_verificacion WHERE "usuarioId" IN (SELECT id FROM us)
+  UNION SELECT id FROM solicitudes_cambio WHERE "pedidoId" IN (SELECT id FROM pe) OR "solicitanteId" IN (SELECT id FROM us)`;
+
+/** Registros de auditoría de lo que se borra: $1 = usuarios, $2 = SQL_ENTIDADES. */
+export const AUDITORIA_DE_BORRADOS = `("actorId" = ANY($1::text[]) OR "pedidoId" = ANY($2::text[]) OR "entidadId" = ANY($2::text[]))`;
+
+/**
+ * Las notificaciones no guardan quién las generó. Estas cuatro no se pueden
+ * asociar por pedido o chat a un usuario borrado (el pedido es de otro, o no
+ * llevan referencia), pero cada una se crea milisegundos después de su registro
+ * de auditoría: el autor es el actor del registro más cercano hacia atrás.
+ * Por el texto no alcanza: hay un "Alberto Sosa" por juego.
+ */
+export const TIPOS_CON_ORIGEN = `('PROPUESTA_NUEVA', 'SOLICITUD_NUEVA', 'PREMIUM_CANCELADO', 'PREMIUM_REANUDADO')`;
+export const ORIGEN_NOTIFICACION = `(SELECT r."actorId" FROM registros_auditoria r
+      WHERE r.accion = CASE n.tipo WHEN 'PROPUESTA_NUEVA' THEN 'PROPUESTA_ENVIADA' WHEN 'SOLICITUD_NUEVA' THEN 'SOLICITUD_CREADA' ELSE n.tipo END
+        AND r."pedidoId" IS NOT DISTINCT FROM n."pedidoId"
+        AND r."createdAt" <= n."createdAt" AND r."createdAt" > n."createdAt" - interval '10 seconds'
+      ORDER BY r."createdAt" DESC LIMIT 1)`;
+
+/** Notificaciones (alias n) generadas por los usuarios $1. */
+export const NOTIF_DE_BORRADOS = `(n.tipo IN ${TIPOS_CON_ORIGEN} AND ${ORIGEN_NOTIFICACION} = ANY($1::text[]))`;
+
+const sinUsuario = (id: string) =>
+  `(${id} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM usuarios u WHERE u.id = ${id}))`;
+
+/**
+ * Registros de auditoría (alias a) que apuntan a un usuario o pedido que ya no
+ * existe. Incluye la mención en la metadata: aprobar una solicitud queda con el
+ * admin de actor y la solicitud de entidad, y el usuario solo está ahí. No mira
+ * otras entidades: borrar una foto o un documento desde la app es legítimo.
+ */
+export const AUDITORIA_HUERFANA = `(${[
+  sinUsuario(`a."actorId"`),
+  `(a.entidad = 'USUARIO' AND ${sinUsuario(`a."entidadId"`)})`,
+  `(a."pedidoId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pedidos p WHERE p.id = a."pedidoId"))`,
+  ...['clienteId', 'especialistaId', 'solicitanteId', 'reportadoId'].map((k) =>
+    sinUsuario(`(a.metadata->>'${k}')`),
+  ),
+].join('\n    OR ')})`;
+
+/** Notificaciones (alias n) de un autor, un pedido o un chat que ya no existe. */
+export const NOTIF_HUERFANA = `((n.tipo IN ${TIPOS_CON_ORIGEN} AND ${sinUsuario(ORIGEN_NOTIFICACION)})
+    OR (n."pedidoId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pedidos p WHERE p.id = n."pedidoId"))
+    OR (n."chatId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n."chatId")))`;
+
 /** Las sentencias de borrado, en el orden que respeta las FK RESTRICT de la base. */
 export function sentencias(
-  o: Pick<Opciones, 'modo' | 'purgarAuditoria' | 'notifAdmin'>,
+  o: Pick<Opciones, 'modo' | 'purgarAuditoria' | 'notifAdmin'> &
+    Partial<Pick<Opciones, 'purgarAuditoriaDeBorrados'>>,
 ): Sentencia[] {
   const valvula: Sentencia = {
     sql: `SET LOCAL michamba.purga_auditoria = 'on'`,
@@ -183,6 +275,22 @@ export function sentencias(
     nota: 'todos los registros de auditoría',
   };
   if (o.modo === 'auditoria') return [valvula, auditoria];
+  if (o.modo === 'huerfanos') {
+    // Las notificaciones primero: su autor se deduce de la auditoría.
+    return [
+      valvula,
+      {
+        sql: `DELETE FROM notificaciones n WHERE ${NOTIF_HUERFANA}`,
+        conIds: false,
+        nota: 'notificaciones de autores, pedidos o chats que ya no existen',
+      },
+      {
+        sql: `DELETE FROM registros_auditoria a WHERE ${AUDITORIA_HUERFANA}`,
+        conIds: false,
+        nota: 'registros de auditoría de usuarios o pedidos que ya no existen',
+      },
+    ];
+  }
 
   if (o.modo === 'total') {
     return [
@@ -208,8 +316,13 @@ export function sentencias(
 
   // filtrado: $1 = ids de los usuarios a borrar.
   const lista: Sentencia[] = [];
-  if (o.purgarAuditoria) lista.push(valvula);
+  if (o.purgarAuditoria || o.purgarAuditoriaDeBorrados) lista.push(valvula);
   lista.push(
+    {
+      sql: `DELETE FROM notificaciones n WHERE ${NOTIF_DE_BORRADOS}`,
+      conIds: true,
+      nota: 'avisos que los borrados generaron a otros (propuesta nueva, solicitud, plan)',
+    },
     {
       sql: `DELETE FROM notificaciones WHERE "pedidoId" IN (SELECT id FROM pedidos WHERE "clienteId" = ANY($1::text[]))
               OR "chatId" IN (SELECT id FROM chats WHERE "clienteId" = ANY($1::text[]) OR "especialistaId" = ANY($1::text[]))`,
@@ -265,6 +378,14 @@ export function sentencias(
     });
   }
   if (o.purgarAuditoria) lista.push(auditoria);
+  if (o.purgarAuditoriaDeBorrados) {
+    lista.push({
+      sql: `DELETE FROM registros_auditoria WHERE ${AUDITORIA_DE_BORRADOS}`,
+      conIds: true,
+      conEntidades: true,
+      nota: 'registros de auditoría de lo que se borra',
+    });
+  }
   return lista;
 }
 
@@ -305,7 +426,8 @@ export function planCloudinary(
   modo: Modo,
   d: DatosCloudinary,
 ): { porId: RecursoCloudinary[]; prefijos: Prefijo[] } {
-  if (modo === 'auditoria') return { porId: [], prefijos: [] };
+  if (modo === 'auditoria' || modo === 'huerfanos')
+    return { porId: [], prefijos: [] };
   const porId: RecursoCloudinary[] = [
     ...d.fotosPedido.map((publicId) => ({
       publicId,
@@ -376,6 +498,10 @@ export function verificarDespues(
     quedanFiltrados: number;
     adminQueda: boolean;
     purgarAuditoria: boolean;
+    /** --purgar-auditoria-de-borrados o huerfanos: registros elegidos antes y los que siguen apuntando después. */
+    auditoria?: { seleccionados: number; quedan: number };
+    /** filtrado y huerfanos: notificaciones elegidas que siguen después. */
+    notificaciones?: { seleccionadas: number; quedan: number };
   },
 ): string[] {
   const errores: string[] = [];
@@ -383,6 +509,15 @@ export function verificarDespues(
     if (despues[t] !== esperado)
       errores.push(`${t}: ${despues[t]} (esperado ${esperado})`);
   };
+  const { auditoria, notificaciones } = extra;
+  if (auditoria && auditoria.quedan !== 0)
+    errores.push(
+      `quedan ${auditoria.quedan} registros de auditoría que apuntan a lo borrado`,
+    );
+  if (notificaciones && notificaciones.quedan !== 0)
+    errores.push(
+      `quedan ${notificaciones.quedan} notificaciones de lo borrado`,
+    );
   if (!extra.adminQueda) errores.push('el admin del seed no quedó');
   igual('categorias', antes.categorias);
   if (modo === 'total') {
@@ -392,12 +527,26 @@ export function verificarDespues(
   } else if (modo === 'auditoria') {
     igual('registros_auditoria', 0);
     for (const t of TABLAS) if (t !== 'registros_auditoria') igual(t, antes[t]);
+  } else if (modo === 'huerfanos') {
+    if (!auditoria || !notificaciones)
+      throw new Error('huerfanos necesita las cantidades seleccionadas');
+    for (const t of TABLAS) {
+      if (t === 'registros_auditoria')
+        igual(t, antes[t] - auditoria.seleccionados);
+      else if (t === 'notificaciones')
+        igual(t, antes[t] - notificaciones.seleccionadas);
+      else igual(t, antes[t]);
+    }
   } else {
     igual('usuarios', antes.usuarios - extra.borrados);
     if (extra.quedanFiltrados !== 0)
       errores.push(`quedan ${extra.quedanFiltrados} usuarios del filtro`);
     if (extra.purgarAuditoria) igual('registros_auditoria', 0);
-    else igual('registros_auditoria', antes.registros_auditoria);
+    else
+      igual(
+        'registros_auditoria',
+        antes.registros_auditoria - (auditoria?.seleccionados ?? 0),
+      );
   }
   return errores;
 }

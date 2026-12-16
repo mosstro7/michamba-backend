@@ -16,8 +16,12 @@ npm run limpieza-j                                   # dry run del modo total (R
 npm run limpieza-j -- --aplicar --esperados <n>      # n = usuarios que mostró el dry run
 npm run limpieza-j -- --modo filtrado --patron "%@prueba.test" --purgar-auditoria --notif-admin
 npm run limpieza-j -- --modo filtrado --juego-archivo ..\demo-juegos\ensayo-1.json
+npm run limpieza-j -- --modo filtrado --patron "%@prueba.test" --purgar-auditoria-de-borrados   # purga del 20/12: conserva @demo.test y su auditoría
 npm run limpieza-j -- --modo auditoria
+npm run limpieza-j -- --modo huerfanos               # auditoría y avisos de usuarios que ya no existen
 ```
+
+El modo `filtrado` también borra los avisos que los borrados generaron a otros (propuesta nueva, solicitud, plan): el autor se deduce del registro de auditoría creado justo antes. Por eso conviene correrlo **antes** de purgar la auditoría. En `huerfanos`, `--esperados` es registros + notificaciones.
 
 `--aplicar` exige un dump de menos de 2 horas en `--backups` (por defecto la carpeta de arriba).
 
