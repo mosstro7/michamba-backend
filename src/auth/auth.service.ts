@@ -11,6 +11,11 @@ import { Rol } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import {
+  BLOQUEO_MS,
+  LimiteLoginService,
+  MAX_FALLIDOS,
+} from './limite-login';
 import { JwtPayload } from './strategies/jwt.strategy';
 import {
   ActorAuditoria,
@@ -28,6 +33,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly limite: LimiteLoginService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -60,13 +66,21 @@ export class AuthService {
     });
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, ip: string | null = null) {
+    // Límite de fallidos por email + IP: bloqueado no se mira ni la contraseña.
+    const clave = this.limite.clave(dto.email, ip);
+    this.limite.exigirLibre(clave);
+
     const user = await this.prisma.usuario.findUnique({
       where: { email: dto.email },
     });
     // Email inexistente: no se registra (no hay a quién atribuirlo y guardar
     // el email tipeado sería guardar un dato personal de un no usuario).
-    if (!user) throw new UnauthorizedException('Credenciales inválidas');
+    if (!user) {
+      this.limite.exigirLibre(clave);
+      this.limite.registrarFallido(clave);
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
 
     // Tanda P: primero la contraseña, después activo. Con contraseña mala el
     // 401 es el mismo con la cuenta activa o desactivada (no revela nada a
@@ -75,8 +89,13 @@ export class AuthService {
     // (los registros anteriores con INACTIVO pueden tener cualquiera).
     const actor = { id: user.id, rol: user.rol };
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
+    // Otra vez después de bcrypt: de una ráfaga en paralelo, los que terminan
+    // con la clave ya bloqueada no se enteran de si la contraseña era correcta.
+    this.limite.exigirLibre(clave);
     if (!valid) {
+      const bloqueado = this.limite.registrarFallido(clave);
       await this.registrarLoginFallido(actor, 'PASSWORD');
+      if (bloqueado) await this.registrarLoginBloqueado(actor);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
@@ -89,6 +108,8 @@ export class AuthService {
         message: MENSAJE_CUENTA_DESACTIVADA,
       });
     }
+
+    this.limite.reiniciar(clave);
 
     // Best-effort (decisión 2): si el registro falla, el login sigue.
     await registrarSinFallar(this.prisma, {
@@ -145,6 +166,20 @@ export class AuthService {
       entidad: 'USUARIO',
       entidadId: actor.id,
       metadata: { causa: motivo },
+    });
+  }
+
+  /**
+   * Una vez por bloqueo. Sin email ni IP: el registro es append-only y no
+   * guarda datos personales (CLAVES_PROHIBIDAS); la cuenta es el actor.
+   */
+  private registrarLoginBloqueado(actor: ActorAuditoria) {
+    return registrarSinFallar(this.prisma, {
+      actor,
+      accion: 'LOGIN_BLOQUEADO',
+      entidad: 'USUARIO',
+      entidadId: actor.id,
+      metadata: { intentos: MAX_FALLIDOS, minutos: BLOQUEO_MS / 60_000 },
     });
   }
 

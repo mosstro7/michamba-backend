@@ -3,7 +3,7 @@
  * el conjunto completo:
  *  1. que cada acción de ACCIONES_AUDITORIA se registra al menos una vez;
  *  2. que cada registro va dentro de la transacción de la acción (interactiva
- *     o $transaction([...])), salvo las tres que no tienen otra escritura;
+ *     o $transaction([...])), salvo las cuatro que no tienen otra escritura;
  *  3. que ninguna metadata trae claves prohibidas (texto libre, datos sensibles).
  */
 import { JwtService } from '@nestjs/jwt';
@@ -26,6 +26,7 @@ import { AdminPedidosService } from '../admin/admin-pedidos.service';
 import { AdminCalificacionesService } from '../admin/admin-calificaciones.service';
 import { FotosService } from '../fotos/fotos.service';
 import { AuthService } from '../auth/auth.service';
+import { LimiteLoginService } from '../auth/limite-login';
 import { CalificacionesService } from '../calificaciones/calificaciones.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -191,6 +192,7 @@ const auth = (config: Record<string, unknown>) =>
       getOrThrow: () => 'secreto',
       get: (_k: string, d: string) => d,
     } as unknown as ConfigService,
+    new LimiteLoginService(),
   );
 
 // Cada escenario dispara una acción (o dos, en finalizar).
@@ -214,7 +216,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
       } as never),
   ],
   [
-    'login ok y fallido',
+    'login ok, fallido y bloqueado',
     async () => {
       const usuario = {
         id: 'cli1',
@@ -225,9 +227,10 @@ const escenarios: [string, () => Promise<unknown>][] = [
       };
       const s = auth({ 'usuario.findUnique': usuario });
       await s.login({ email: usuario.email, password: PASSWORD });
-      await s
-        .login({ email: usuario.email, password: 'mala' })
-        .catch(() => undefined);
+      for (let i = 0; i < 5; i++)
+        await s
+          .login({ email: usuario.email, password: 'mala' })
+          .catch(() => undefined);
     },
   ],
   [
@@ -876,6 +879,7 @@ const escenarios: [string, () => Promise<unknown>][] = [
 const FUERA_DE_TRANSACCION = new Set([
   'LOGIN',
   'LOGIN_FALLIDO',
+  'LOGIN_BLOQUEADO',
   'DOCUMENTO_VISTO',
 ]);
 

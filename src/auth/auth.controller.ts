@@ -1,9 +1,23 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UseFilters,
+} from '@nestjs/common';
+import {
+  ApiOperation,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { RegisterDto } from './dto/register.dto';
+import { DemasiadosIntentosFilter, ipCliente } from './limite-login';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -18,9 +32,14 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @UseFilters(DemasiadosIntentosFilter)
   @ApiOperation({ summary: 'Iniciar sesión' })
-  login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
+  @ApiTooManyRequestsResponse({
+    description:
+      '5 fallidos en 15 minutos con el mismo email e IP: { statusCode, message, reintentarEn } y Retry-After (segundos)',
+  })
+  login(@Body() dto: LoginDto, @Req() req: Request) {
+    return this.authService.login(dto, ipCliente(req));
   }
 
   @Post('refresh')

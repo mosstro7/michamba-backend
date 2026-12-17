@@ -1,5 +1,6 @@
 import {
   ForbiddenException,
+  HttpException,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,6 +10,7 @@ import { Rol } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
+import { BLOQUEO_MS, LimiteLoginService } from './limite-login';
 
 const PASSWORD = 'Correcta1!';
 
@@ -41,6 +43,7 @@ const crear = async (usuario: Record<string, unknown> | null) => {
     prisma as unknown as PrismaService,
     jwt as unknown as JwtService,
     config as unknown as ConfigService,
+    new LimiteLoginService(),
   );
   return { prisma, service };
 };
@@ -153,6 +156,99 @@ describe('AuthService.login: auditoría best-effort', () => {
     expect(r.user.id).toBe('u1');
     expect(log).toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+describe('AuthService.login: límite de intentos fallidos', () => {
+  const IP = '200.1.2.3';
+  type Servicio = Awaited<ReturnType<typeof crear>>['service'];
+  const estado = (
+    s: Servicio,
+    password: string,
+    ip: string | null = IP,
+    email = USUARIO.email,
+  ) =>
+    s.login({ email, password }, ip).then(
+      () => 200,
+      (e: HttpException) => e.getStatus(),
+    );
+  const fallar = async (s: Servicio, veces: number, email = USUARIO.email) => {
+    const r: number[] = [];
+    for (let i = 0; i < veces; i++) r.push(await estado(s, 'mala', IP, email));
+    return r;
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('5 × 401 y después 429 aunque la contraseña sea correcta, sin mirar la base', async () => {
+    const { prisma, service } = await crear(USUARIO);
+
+    expect(await fallar(service, 5)).toEqual([401, 401, 401, 401, 401]);
+    prisma.usuario.findUnique.mockClear();
+    expect(await estado(service, PASSWORD)).toBe(429);
+    expect(prisma.usuario.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('a los 15 minutos vuelve a entrar', async () => {
+    const { service } = await crear(USUARIO);
+    await fallar(service, 5);
+    const ahora = Date.now();
+
+    jest.spyOn(Date, 'now').mockReturnValue(ahora + BLOQUEO_MS);
+    expect(await estado(service, PASSWORD)).toBe(200);
+  });
+
+  it('un login correcto borra el contador', async () => {
+    const { service } = await crear(USUARIO);
+    await fallar(service, 4);
+    expect(await estado(service, PASSWORD)).toBe(200);
+    await fallar(service, 4);
+    expect(await estado(service, PASSWORD)).toBe(200);
+  });
+
+  it('no bloquea otro email en la misma IP ni el mismo email en otra IP', async () => {
+    const { service } = await crear(USUARIO);
+    await fallar(service, 5);
+    expect(await estado(service, PASSWORD, IP, 'beto@prueba.test')).toBe(200);
+    expect(await estado(service, PASSWORD, '200.9.9.9')).toBe(200);
+  });
+
+  it('email inexistente: el mismo 5 × 401 y 429, sin auditoría', async () => {
+    const { prisma, service } = await crear(null);
+    expect(await fallar(service, 6)).toEqual([401, 401, 401, 401, 401, 429]);
+    expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
+  });
+
+  it('una ráfaga en paralelo no consigue más de 5 respuestas', async () => {
+    const { service } = await crear(USUARIO);
+    const r = await Promise.all(
+      Array.from({ length: 20 }, () => estado(service, 'mala')),
+    );
+    expect(r.filter((x) => x === 401)).toHaveLength(5);
+    expect(r.filter((x) => x === 429)).toHaveLength(15);
+  });
+
+  it('cuenta desactivada con la contraseña correcta: no suma fallidos', async () => {
+    const { service } = await crear({ ...USUARIO, activo: false });
+    for (let i = 0; i < 6; i++)
+      expect(await estado(service, PASSWORD)).toBe(403);
+  });
+
+  it('audita el bloqueo una sola vez, sin email ni IP', async () => {
+    const { prisma, service } = await crear(USUARIO);
+    await fallar(service, 8);
+
+    const acciones = registros(prisma).map((r) => r.accion);
+    expect(acciones.filter((a) => a === 'LOGIN_FALLIDO')).toHaveLength(5);
+    expect(
+      registros(prisma).filter((r) => r.accion === 'LOGIN_BLOQUEADO'),
+    ).toEqual([
+      expect.objectContaining({
+        actorId: 'u1',
+        entidadId: 'u1',
+        metadata: { intentos: 5, minutos: 15 },
+      }),
+    ]);
   });
 });
 
