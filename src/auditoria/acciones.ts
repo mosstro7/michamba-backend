@@ -6,6 +6,7 @@ export const ACCIONES_AUDITORIA = [
   'USUARIO_REGISTRADO',
   'LOGIN',
   'LOGIN_FALLIDO',
+  'LOGIN_BLOQUEADO', // Tanda L: límite de intentos fallidos
   'OFICIOS_CARGADOS',
   // Pedidos
   'PEDIDO_CREADO',
