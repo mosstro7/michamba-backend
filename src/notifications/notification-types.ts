@@ -7,6 +7,8 @@ export const TIPOS_NOTIFICACION = [
   'PROPUESTA_RECHAZADA',
   'PROPUESTA_RETIRADA',
   'PROPUESTA_REACTIVADA',
+  'PROPUESTA_DESISTIDA', // Tanda N: al especialista que estaba aceptado
+  'PROPUESTA_REVIVIDA', // Tanda N: a los rechazados automáticamente
   'PEDIDO_CANCELADO',
   'PEDIDO_DADO_DE_BAJA',
   'PEDIDO_FINALIZADO',

@@ -242,6 +242,13 @@ describe('AuditoriaService: lecturas del admin', () => {
           array_contains: ['esp1'],
         },
       },
+      // Tanda N: su propuesta volvió a PENDIENTE al reabrirse el pedido.
+      {
+        metadata: {
+          path: ['especialistasRevividos'],
+          array_contains: ['esp1'],
+        },
+      },
     ]);
   });
 
