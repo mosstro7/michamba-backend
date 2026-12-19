@@ -222,6 +222,9 @@ model Propuesta {
   // Cómo terminó la relación ACEPTADA; null = nunca aceptada o todavía en curso.
   desenlace      DesenlaceTrabajo?
   desenlaceEn    DateTime?
+  // Tanda N: true = RECHAZADA porque el cliente aceptó a otro (no a mano). Si
+  // el pedido se reabre vuelve a PENDIENTE y esto a false (reapertura.ts).
+  rechazoAutomatico Boolean @default(false)
 
   pedido         Pedido              @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   especialista   Usuario             @relation(fields: [especialistaId], references: [id])
