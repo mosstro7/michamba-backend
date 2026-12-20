@@ -23,6 +23,25 @@ const PEDIDO = {
 const ACTIVO = { activo: true };
 const DTO = { orderId: 'ped1', precio: 1000, mensaje: 'Hola' };
 
+// accept() usa updateManyAndReturn dos veces: para la aceptada (null si la
+// condición no tocó ninguna fila) y para las que se rechazan solas.
+const alAceptar =
+  (
+    rechazadas: { id: string; especialistaId: string }[] = [],
+    aceptada: { version: number; precioOferta: number } | null = {
+      version: 1,
+      precioOferta: 1000,
+    },
+  ) =>
+  ({ data }: { data: { estado: EstadoPropuesta } }) =>
+    Promise.resolve(
+      data.estado === EstadoPropuesta.ACEPTADA
+        ? aceptada
+          ? [aceptada]
+          : []
+        : rechazadas,
+    );
+
 const crear = (oficios: string[]) => {
   const prisma = {
     pedido: {
@@ -38,7 +57,7 @@ const crear = (oficios: string[]) => {
       count: jest.fn().mockResolvedValue(0),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-      updateManyAndReturn: jest.fn().mockResolvedValue([]),
+      updateManyAndReturn: jest.fn().mockImplementation(alAceptar()),
     },
     solicitudCambio: {
       updateManyAndReturn: jest.fn().mockResolvedValue([]),
@@ -319,7 +338,7 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
       where: { id: 'ped1', clienteId: 'cli1', estado: EstadoPedido.ABIERTO },
       data: { estado: EstadoPedido.EN_PROGRESO },
     });
-    expect(prisma.propuesta.updateMany.mock.calls[0][0]).toEqual({
+    expect(prisma.propuesta.updateManyAndReturn.mock.calls[0][0]).toEqual({
       where: {
         id: 'prop1',
         pedidoId: 'ped1',
@@ -328,9 +347,11 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
         especialista: { activo: true },
       },
       data: { estado: EstadoPropuesta.ACEPTADA },
+      select: { version: true, precioOferta: true },
     });
     const ordenPedido = prisma.pedido.updateMany.mock.invocationCallOrder[0];
-    const ordenPropuesta = prisma.propuesta.updateMany.mock.invocationCallOrder[0];
+    const ordenPropuesta =
+      prisma.propuesta.updateManyAndReturn.mock.invocationCallOrder[0];
     expect(ordenPedido).toBeLessThan(ordenPropuesta);
   });
 
@@ -349,12 +370,15 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
   it('la propuesta dejó de estar PENDIENTE: 409 (la transacción revierte el pedido)', async () => {
     const { prisma, service } = crear([]);
     prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
-    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+    prisma.propuesta.updateManyAndReturn.mockImplementation(
+      alAceptar([], null),
+    );
 
     const e = await capturar(service.accept('prop1', 'cli1'));
 
     expect(e).toBeInstanceOf(ConflictException);
-    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+    // Solo el intento sobre la aceptada: no rechaza a las demás.
+    expect(prisma.propuesta.updateManyAndReturn).toHaveBeenCalledTimes(1);
   });
 
   it('si el registro de auditoría falla, la aceptación falla (la transacción revierte) y no notifica', async () => {
@@ -369,9 +393,9 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
   it('registra PROPUESTA_ACEPTADA con las rechazadas y la solicitud cancelada', async () => {
     const { prisma, service } = crear([]);
     prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
-    prisma.propuesta.updateManyAndReturn.mockResolvedValue([
-      { id: 'prop2', especialistaId: 'esp2' },
-    ]);
+    prisma.propuesta.updateManyAndReturn.mockImplementation(
+      alAceptar([{ id: 'prop2', especialistaId: 'esp2' }]),
+    );
     prisma.solicitudCambio.updateManyAndReturn.mockResolvedValue([{ id: 'sol1' }]);
 
     await service.accept('prop1', 'cli1');
@@ -385,6 +409,7 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
       metadata: {
         especialistaId: 'esp1',
         precio: 1000,
+        version: 1,
         rechazadasAutomaticas: ['prop2'],
         especialistasRechazados: ['esp2'],
         solicitudRubroCancelada: 'sol1',
@@ -395,10 +420,12 @@ describe('ProposalsService.accept: transiciones condicionales', () => {
   it('notifica a los rechazados que devolvió el UPDATE, no a una lectura previa', async () => {
     const { prisma, service, notifications } = crear([]);
     prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
-    prisma.propuesta.updateManyAndReturn.mockResolvedValue([
-      { id: 'prop2', especialistaId: 'esp2' },
-      { id: 'prop3', especialistaId: 'esp3' },
-    ]);
+    prisma.propuesta.updateManyAndReturn.mockImplementation(
+      alAceptar([
+        { id: 'prop2', especialistaId: 'esp2' },
+        { id: 'prop3', especialistaId: 'esp3' },
+      ]),
+    );
 
     await service.accept('prop1', 'cli1');
 
@@ -442,17 +469,21 @@ describe('ProposalsService: cuentas desactivadas', () => {
   it('desactivado entre el chequeo y la transacción: la condición del UPDATE lo frena con el mismo 409', async () => {
     const { prisma, service, notifications } = crear([]);
     prisma.propuesta.findUnique.mockResolvedValueOnce(PENDIENTE);
-    prisma.propuesta.updateMany.mockResolvedValue({ count: 0 });
+    prisma.propuesta.updateManyAndReturn.mockImplementation(
+      alAceptar([], null),
+    );
     prisma.usuario.findUnique.mockResolvedValue({ activo: false });
 
     const e = await capturar(service.accept('prop1', 'cli1'));
 
-    expect(prisma.propuesta.updateMany.mock.calls[0][0].where).toMatchObject({
+    expect(
+      prisma.propuesta.updateManyAndReturn.mock.calls[0][0].where,
+    ).toMatchObject({
       especialista: { activo: true },
     });
     expect(e.getResponse()).toMatchObject({ code: 'ESPECIALISTA_INACTIVO' });
     // Sin rechazar a los demás ni registrar: la transacción se revierte.
-    expect(prisma.propuesta.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(prisma.propuesta.updateManyAndReturn).toHaveBeenCalledTimes(1);
     expect(prisma.registroAuditoria.create).not.toHaveBeenCalled();
     expect(notifications.notify).not.toHaveBeenCalled();
   });

@@ -77,6 +77,27 @@ const especialistaInactivo = () =>
       'La cuenta de este especialista está desactivada: no se puede aceptar su propuesta.',
   });
 
+/**
+ * Tanda N2: el especialista editó la propuesta después de que el cliente la
+ * cargó. Lleva los datos vigentes para que el front muestre qué cambió.
+ */
+const propuestaActualizada = (p: {
+  version: number;
+  precioOferta: number;
+  descripcion: string;
+}) =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'PROPUESTA_ACTUALIZADA',
+    message:
+      'El especialista actualizó esta propuesta. Revisá los cambios antes de aceptarla.',
+    propuesta: {
+      version: p.version,
+      precio: p.precioOferta,
+      mensaje: p.descripcion,
+    },
+  });
+
 const pedidoNoAbierto = () =>
   new ConflictException('El pedido ya no está abierto');
 
@@ -612,7 +633,11 @@ export class ProposalsService {
     return actualizada;
   }
 
-  async accept(propuestaId: string, clienteId: string) {
+  /**
+   * `versionVista` (Tanda N2): la versión que el cliente tenía en pantalla. Si
+   * viene, solo se acepta esa; undefined no filtra (ver AcceptProposalDto).
+   */
+  async accept(propuestaId: string, clienteId: string, versionVista?: number) {
     const propuesta = await this.prisma.propuesta.findUnique({
       where: { id: propuestaId },
       include: { pedido: true, especialista: { select: { activo: true } } },
@@ -655,23 +680,45 @@ export class ProposalsService {
 
       // El especialista activo es parte de la misma condición: si el admin lo
       // desactivó después del chequeo de arriba, el UPDATE no toca nada.
-      const aceptada = await tx.propuesta.updateMany({
+      // Versión y precio salen del RETURNING: son los aceptados de verdad,
+      // aunque hubieran editado después de la lectura de arriba.
+      const [aceptada] = await tx.propuesta.updateManyAndReturn({
         where: {
           id: propuestaId,
           pedidoId: propuesta.pedidoId,
           estado: EstadoPropuesta.PENDIENTE,
+          version: versionVista,
           desenlace: null,
           especialista: { activo: true },
         },
         data: { estado: EstadoPropuesta.ACEPTADA },
+        select: { version: true, precioOferta: true },
       });
-      if (aceptada.count === 0) {
+      if (!aceptada) {
         // Solo para elegir el error: la transacción se revierte igual.
         const especialista = await tx.usuario.findUnique({
           where: { id: propuesta.especialistaId },
           select: { activo: true },
         });
         if (especialista && !especialista.activo) throw especialistaInactivo();
+        // La edición también bloquea el pedido, así que esta versión es la
+        // vigente y no puede cambiar hasta que termine la transacción.
+        const actual = await tx.propuesta.findUnique({
+          where: { id: propuestaId },
+          select: {
+            estado: true,
+            version: true,
+            precioOferta: true,
+            descripcion: true,
+          },
+        });
+        if (
+          actual?.estado === EstadoPropuesta.PENDIENTE &&
+          versionVista !== undefined &&
+          actual.version !== versionVista
+        ) {
+          throw propuestaActualizada(actual);
+        }
         throw new ConflictException('La propuesta ya fue procesada');
       }
 
@@ -706,7 +753,8 @@ export class ProposalsService {
         pedidoId: propuesta.pedidoId,
         metadata: {
           especialistaId: propuesta.especialistaId,
-          precio: propuesta.precioOferta,
+          precio: aceptada.precioOferta,
+          version: aceptada.version,
           pedido: { de: EstadoPedido.ABIERTO, a: EstadoPedido.EN_PROGRESO },
           rechazadasAutomaticas: rechazadas.map((r) => r.id),
           // Ids de usuario (sin repetir), para que el rechazo automático
