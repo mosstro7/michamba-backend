@@ -5,6 +5,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { AcceptProposalDto } from './dto/accept-proposal.dto';
 import { CreateProposalDto } from './dto/create-proposal.dto';
 import { UpdateProposalDto } from './dto/update-proposal.dto';
 import { ProposalsService } from './proposals.service';
@@ -47,12 +48,15 @@ export class ProposalsController {
   @Patch(':id/accept')
   @UseGuards(RolesGuard)
   @Roles(Rol.CLIENTE)
-  @ApiOperation({ summary: 'Aceptar propuesta (solo el CLIENTE dueño del pedido)' })
+  @ApiOperation({ summary:
+      'Aceptar propuesta (solo el CLIENTE dueño del pedido). Con versionVista, 409 PROPUESTA_ACTUALIZADA si el especialista la editó después (Tanda N2)',
+  })
   accept(
     @Param('id') id: string,
+    @Body() dto: AcceptProposalDto,
     @CurrentUser() user: { id: string },
   ) {
-    return this.proposalsService.accept(id, user.id);
+    return this.proposalsService.accept(id, user.id, dto.versionVista);
   }
 
   @Patch(':id/reactivar')

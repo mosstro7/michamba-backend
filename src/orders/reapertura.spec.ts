@@ -100,7 +100,11 @@ function armar() {
       db[t].filter((f) => CUMPLE(conRelaciones(t, f), where));
     const ver = (f?: Fila) => Promise.resolve(f ? conRelaciones(t, f) : null);
     const escribir = ({ where, data }: Fila) =>
-      buscar(where as Fila).map((f) => Object.assign(f, data));
+      buscar(where as Fila).map((f) => {
+        for (const [k, v] of Object.entries(data as Fila))
+          f[k] = v?.increment ? f[k] + v.increment : v;
+        return f;
+      });
     return {
       findUnique: ({ where }: Fila) => ver(buscar(where as Fila)[0]),
       findFirst: ({ where }: Fila) => ver(buscar(where as Fila)[0]),
@@ -477,5 +481,82 @@ describe('Tanda N: ciclo y casos borde', () => {
     expect([cerrado('pA'), cerrado('pB')]).toEqual([false, true]);
     await m.orders.reabrir('ped', 'cli', 'x');
     expect([cerrado('pA'), cerrado('pB')]).toEqual([false, false]);
+  });
+});
+
+// Tanda N2: aceptar solo la versión que el cliente vio.
+describe('Tanda N2: versionVista al aceptar', () => {
+  const codigo = (e: { getResponse: () => unknown }) => e.getResponse();
+
+  it('con la versión vigente: igual que siempre, y la auditoría lleva la versión', async () => {
+    const m = armar();
+    await m.proposals.update('pA', 'A', Rol.ESPECIALISTA, { precio: 1500 });
+    await m.proposals.accept('pA', 'cli', 2);
+
+    expect(m.db.pedido[0].estado).toBe('EN_PROGRESO');
+    expect(m.estados()).toBe('A:ACEPTADA B:RECHAZADA C:RECHAZADA D:RECHAZADA');
+    expect(m.prop('pB').rechazoAutomatico).toBe(true);
+    expect(
+      chatCerrado(m.prop('pB') as never, m.db.pedido[0].estado as never),
+    ).toBe(true);
+    expect(m.ultimoRegistro()).toMatchObject({
+      accion: 'PROPUESTA_ACEPTADA',
+      metadata: { version: 2, precio: 1500 },
+    });
+    expect(m.avisos('PROPUESTA_ACEPTADA')).toHaveLength(1);
+    expect(m.avisos('PROPUESTA_RECHAZADA')).toHaveLength(1);
+  });
+
+  it('con una versión vieja: 409 con los datos vigentes y no cambia nada', async () => {
+    const m = armar();
+    await m.proposals.update('pA', 'A', Rol.ESPECIALISTA, {
+      precio: 1500,
+      mensaje: 'Con materiales',
+    });
+    m.notify.mockClear();
+    const antes = structuredClone(m.db);
+
+    const e = await m.proposals.accept('pA', 'cli', 1).catch((x) => x);
+
+    expect(codigo(e)).toEqual({
+      statusCode: 409,
+      code: 'PROPUESTA_ACTUALIZADA',
+      message:
+        'El especialista actualizó esta propuesta. Revisá los cambios antes de aceptarla.',
+      propuesta: { version: 2, precio: 1500, mensaje: 'Con materiales' },
+    });
+    expect(m.db).toEqual(antes);
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+
+  it('sin versionVista: se acepta como antes (transitorio hasta N2-02)', async () => {
+    const m = armar();
+    await m.proposals.update('pA', 'A', Rol.ESPECIALISTA, { precio: 1500 });
+    await m.proposals.accept('pA', 'cli');
+    expect(m.prop('pA').estado).toBe('ACEPTADA');
+  });
+
+  it('versión vieja de una que ya no está PENDIENTE: el error de siempre', async () => {
+    const m = await enProgreso();
+    const e = await m.proposals.accept('pB', 'cli', 9).catch((x) => x);
+    expect(e.getStatus()).toBe(400);
+    expect(e.message).toBe('La propuesta ya fue procesada');
+  });
+
+  it('ciclo con la N: desistir, el revivido edita a v2, v1 da 409 y v2 se acepta', async () => {
+    const m = await enProgreso();
+    await m.orders.reabrir('ped', 'cli', 'x');
+    expect(m.prop('pB').version).toBe(1); // revivir no cambia la versión
+    await m.proposals.update('pB', 'B', Rol.ESPECIALISTA, { precio: 1200 });
+
+    const e = await m.proposals.accept('pB', 'cli', 1).catch((x) => x);
+    expect(codigo(e)).toMatchObject({
+      code: 'PROPUESTA_ACTUALIZADA',
+      propuesta: { version: 2, precio: 1200 },
+    });
+    expect(m.db.pedido[0].estado).toBe('ABIERTO');
+
+    await m.proposals.accept('pB', 'cli', 2);
+    expect(m.estados()).toBe('A:CANCELADA B:ACEPTADA C:RECHAZADA D:RECHAZADA');
   });
 });
