@@ -346,9 +346,28 @@ const escenarios: [string, () => Promise<unknown>][] = [
           'propuesta.findFirst': { id: 'prop1' },
           'pedido.updateMany': { count: 1 },
           'propuesta.updateMany': { count: 1 },
+          'propuesta.updateManyAndReturn': [
+            { id: 'prop2', especialistaId: 'esp2' },
+          ],
+          'chat.findMany': [],
         }),
         notifications,
       ).cancel('ped1', 'esp1', Rol.ESPECIALISTA, 'un motivo'),
+  ],
+  [
+    'cliente desiste de la aceptada (Tanda N)',
+    () =>
+      new OrdersService(
+        prismaFalso({
+          'pedido.findUnique': PEDIDO_EN_PROGRESO,
+          'pedido.updateMany': { count: 1 },
+          'propuesta.updateManyAndReturn': [
+            { id: 'prop1', especialistaId: 'esp1' },
+          ],
+          'chat.findMany': [],
+        }),
+        notifications,
+      ).reabrir('ped1', 'cli1', 'un motivo'),
   ],
   [
     'finalizar con reseña',

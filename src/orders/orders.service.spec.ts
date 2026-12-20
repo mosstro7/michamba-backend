@@ -347,6 +347,7 @@ describe('OrdersService: desenlace en finalizar y cancelar', () => {
       solicitudCambio: {
         updateManyAndReturn: jest.fn().mockResolvedValue([]),
       },
+      chat: { findMany: jest.fn().mockResolvedValue([]) }, // Tanda N
       $transaction: jest.fn(),
     };
     prisma.$transaction.mockImplementation((arg: unknown) =>

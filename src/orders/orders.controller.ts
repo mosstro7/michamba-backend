@@ -30,6 +30,7 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { FinalizeOrderDto } from './dto/finalize-order.dto';
 import { FilterOrdersDto } from './dto/filter-orders.dto';
 import { FeedOrdersDto } from './dto/feed-orders.dto';
+import { ReabrirOrderDto } from './dto/reabrir-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { EstimacionDto } from './dto/estimacion.dto';
 import { OrdersService } from './orders.service';
@@ -142,6 +143,22 @@ export class OrdersController {
     @CurrentUser() user: { id: string; rol: Rol },
   ) {
     return this.ordersService.cancel(id, user.id, user.rol, dto.motivo);
+  }
+
+  // Tanda N: separado de /cancel, que para el cliente es definitivo.
+  @Patch(':id/reabrir')
+  @UseGuards(RolesGuard)
+  @Roles(Rol.CLIENTE)
+  @ApiOperation({
+    summary:
+      'Tanda N: el CLIENTE dueño desiste de la propuesta aceptada (motivo obligatorio). El pedido EN_PROGRESO vuelve a ABIERTO, la aceptada pasa a CANCELADA y las rechazadas automáticamente vuelven a PENDIENTE. 409 PEDIDO_NO_EN_PROGRESO',
+  })
+  reabrir(
+    @Param('id') id: string,
+    @Body() dto: ReabrirOrderDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.ordersService.reabrir(id, user.id, dto.motivo);
   }
 
   @Post(':id/fotos')

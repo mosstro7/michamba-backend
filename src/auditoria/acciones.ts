@@ -19,6 +19,7 @@ export const ACCIONES_AUDITORIA = [
   'FOTO_BORRADA',
   'FOTO_MODERADA',
   'TRABAJO_ABANDONADO',
+  'PROPUESTA_DESISTIDA', // Tanda N: el cliente desiste de la aceptada
   // Propuestas
   'PROPUESTA_ENVIADA',
   'PROPUESTA_EDITADA',
@@ -110,10 +111,12 @@ export const CLAVES_USUARIO_EN_METADATA = [
   'reportadoId',
   'especialistasRechazados',
   'especialistasAfectados',
+  'especialistasRevividos', // Tanda N
 ] as const;
 
 /** Las de CLAVES_USUARIO_EN_METADATA que guardan un array de ids. */
 export const CLAVES_LISTA_DE_USUARIOS: ReadonlySet<string> = new Set([
   'especialistasRechazados',
   'especialistasAfectados',
+  'especialistasRevividos',
 ]);

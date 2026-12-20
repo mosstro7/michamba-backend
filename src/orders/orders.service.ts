@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -37,6 +38,7 @@ import {
 } from '../calificaciones/reputacion';
 import { registroAuditoria } from '../auditoria/auditoria';
 import { cancelarPedidoAbierto } from './cierre-pedido';
+import { revivirRechazadasAutomaticas } from './reapertura';
 import { bloquearPedidoAbierto } from './bloqueo-pedido';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { FOTOS_VISIBLES, miniatura, vistaFoto } from '../fotos/fotos-vista';
@@ -58,8 +60,17 @@ const pedidoNoEditable = () =>
     message: 'Solo se puede editar un pedido abierto.',
   });
 
+const pedidoNoEnProgreso = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'PEDIDO_NO_EN_PROGRESO',
+    message: 'El pedido ya no está en progreso.',
+  });
+
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
@@ -449,7 +460,8 @@ export class OrdersService {
   /**
    * CLIENTE dueño: cancela un pedido ABIERTO (Tanda P, motivo opcional) o EN_PROGRESO
    * (motivo obligatorio). ESPECIALISTA asignado: se retira de un EN_PROGRESO
-   * y el pedido vuelve a ABIERTO.
+   * y el pedido vuelve a ABIERTO, con las rechazadas automáticamente otra vez
+   * PENDIENTE (Tanda N).
    */
   async cancel(id: string, userId: string, rol: Rol, motivoBruto?: string) {
     const motivo = motivoBruto?.trim() || null;
@@ -548,7 +560,7 @@ export class OrdersService {
     }
 
     // Mismo criterio que la rama del cliente: pedido primero y condicional.
-    await this.prisma.$transaction(async (tx) => {
+    const revividas = await this.prisma.$transaction(async (tx) => {
       const pedidoOk = await tx.pedido.updateMany({
         where: { id, estado: EstadoPedido.EN_PROGRESO },
         data: { estado: EstadoPedido.ABIERTO },
@@ -571,6 +583,7 @@ export class OrdersService {
       if (propuestaOk.count === 0) {
         throw new ConflictException('Tu propuesta ya no está aceptada');
       }
+      const r = await revivirRechazadasAutomaticas(tx, id); // Tanda N
       await registroAuditoria(tx, {
         actor: { id: userId, rol: Rol.ESPECIALISTA },
         accion: 'TRABAJO_ABANDONADO',
@@ -583,8 +596,11 @@ export class OrdersService {
           desenlace: DesenlaceTrabajo.ESPECIALISTA_SE_RETIRO,
           pedido: { de: EstadoPedido.EN_PROGRESO, a: EstadoPedido.ABIERTO },
           conMotivo: Boolean(motivo?.trim()),
+          propuestasRevividas: r.propuestas,
+          especialistasRevividos: r.especialistas,
         },
       });
+      return r;
     });
 
     await this.notifications.notify(
@@ -596,8 +612,137 @@ export class OrdersService {
       },
       userId,
     );
+    await this.avisarRevividos(pedido, revividas.especialistas, userId);
 
     return { estado: EstadoPedido.ABIERTO };
+  }
+
+  /**
+   * Tanda N: el CLIENTE dueño desiste de la propuesta aceptada y el pedido
+   * vuelve a ABIERTO (cancelar, en cambio, es definitivo). El trabajo aceptado
+   * queda con el mismo desenlace que al cancelar, así las dos partes pueden
+   * reseñarse, y las rechazadas automáticamente vuelven a PENDIENTE.
+   */
+  async reabrir(id: string, clienteId: string, motivo: string) {
+    const pedido = await this.prisma.pedido.findUnique({
+      where: { id },
+      select: { id: true, titulo: true, clienteId: true, estado: true },
+    });
+    if (!pedido) throw new NotFoundException('Pedido no encontrado');
+    if (pedido.clienteId !== clienteId) {
+      throw new ForbiddenException('No sos el dueño de este pedido');
+    }
+    if (pedido.estado !== EstadoPedido.EN_PROGRESO) throw pedidoNoEnProgreso();
+
+    // Pedido primero y condicional, como en cancel() y accept(): contra
+    // finalizar, cancelar o el retiro del especialista, gana uno solo.
+    const { desistida, revividas } = await this.prisma.$transaction(
+      async (tx) => {
+        const pedidoOk = await tx.pedido.updateMany({
+          where: { id, clienteId, estado: EstadoPedido.EN_PROGRESO },
+          data: { estado: EstadoPedido.ABIERTO },
+        });
+        if (pedidoOk.count === 0) throw pedidoNoEnProgreso();
+
+        const [desistida] = await tx.propuesta.updateManyAndReturn({
+          where: {
+            pedidoId: id,
+            estado: EstadoPropuesta.ACEPTADA,
+            desenlace: null,
+          },
+          data: {
+            estado: EstadoPropuesta.CANCELADA,
+            desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
+            desenlaceEn: new Date(),
+          },
+          select: { id: true, especialistaId: true },
+        });
+        if (!desistida) {
+          throw new ConflictException(
+            'La propuesta aceptada ya no está en curso',
+          );
+        }
+        const revividas = await revivirRechazadasAutomaticas(tx, id);
+
+        // Sin el texto del motivo (decisión 5a): queda en la notificación.
+        await registroAuditoria(tx, {
+          actor: { id: clienteId, rol: Rol.CLIENTE },
+          accion: 'PROPUESTA_DESISTIDA',
+          entidad: 'PROPUESTA',
+          entidadId: desistida.id,
+          pedidoId: id,
+          metadata: {
+            de: EstadoPropuesta.ACEPTADA,
+            a: EstadoPropuesta.CANCELADA,
+            desenlace: DesenlaceTrabajo.CANCELADO_POR_CLIENTE,
+            especialistaId: desistida.especialistaId,
+            pedido: { de: EstadoPedido.EN_PROGRESO, a: EstadoPedido.ABIERTO },
+            conMotivo: true,
+            propuestasRevividas: revividas.propuestas,
+            especialistasRevividos: revividas.especialistas,
+          },
+        });
+        return { desistida, revividas };
+      },
+    );
+
+    const chats = await this.chatsDe(id, [desistida.especialistaId]);
+    await this.notifications.notify(
+      desistida.especialistaId,
+      {
+        tipo: 'PROPUESTA_DESISTIDA',
+        contenido: `El cliente desistió de tu propuesta en "${pedido.titulo}". Motivo: "${motivo}". Podés dejar una reseña desde el chat.`,
+        pedidoId: id,
+        chatId: chats.get(desistida.especialistaId),
+      },
+      clienteId,
+    );
+    await this.avisarRevividos(pedido, revividas.especialistas, clienteId);
+
+    return { estado: EstadoPedido.ABIERTO };
+  }
+
+  /** Tanda N: uno por uno, porque cada especialista tiene su propio chat. */
+  private async avisarRevividos(
+    pedido: { id: string; titulo: string },
+    especialistas: string[],
+    actorId: string,
+  ) {
+    if (especialistas.length === 0) return;
+    const chats = await this.chatsDe(pedido.id, especialistas);
+    await Promise.all(
+      especialistas.map((especialistaId) =>
+        this.notifications.notify(
+          especialistaId,
+          {
+            tipo: 'PROPUESTA_REVIVIDA',
+            contenido: `El pedido "${pedido.titulo}" volvió a estar abierto y tu propuesta está otra vez en evaluación.`,
+            pedidoId: pedido.id,
+            chatId: chats.get(especialistaId),
+          },
+          actorId,
+        ),
+      ),
+    );
+  }
+
+  /**
+   * especialistaId -> chatId. Corre después del commit: si falla, los avisos
+   * salen sin link al chat, pero la operación ya hecha no responde error.
+   */
+  private async chatsDe(pedidoId: string, especialistas: string[]) {
+    try {
+      const chats = await this.prisma.chat.findMany({
+        where: { pedidoId, especialistaId: { in: especialistas } },
+        select: { id: true, especialistaId: true },
+      });
+      return new Map(chats.map((c) => [c.especialistaId, c.id]));
+    } catch (e) {
+      this.logger.error(
+        `No se pudieron leer los chats del pedido ${pedidoId}: ${(e as Error).message}`,
+      );
+      return new Map<string, string>();
+    }
   }
 
   /**

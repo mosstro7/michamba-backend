@@ -683,7 +683,9 @@ export class ProposalsService {
           id: { not: propuestaId },
           estado: EstadoPropuesta.PENDIENTE,
         },
-        data: { estado: EstadoPropuesta.RECHAZADA },
+        // Tanda N: la marca las distingue de las rechazadas a mano; si el
+        // pedido se reabre, estas vuelven a PENDIENTE (orders/reapertura.ts).
+        data: { estado: EstadoPropuesta.RECHAZADA, rechazoAutomatico: true },
         select: { id: true, especialistaId: true },
       });
 
